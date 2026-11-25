@@ -1,0 +1,21 @@
+# macOS
+.DS_Store
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# XcodeGen 生成物
+GNSSLink.xcodeproj/
+GNSSLink.xcworkspace/
+
+# 编译产物
+*.ipa
+*.dSYM.zip
+Payload/
+
+# 签名材料，绝不入库
+*.p12
+*.mobileprovision
+*.cer
+*.pem

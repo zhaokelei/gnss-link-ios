@@ -1,0 +1,343 @@
+import SwiftUI
+import UIKit
+
+struct RootView: View {
+
+    @ObservedObject var model: AppModel
+    @State private var logsExpanded = false
+    @Namespace private var glassNamespace
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            BackgroundGlow()
+
+            ScrollView {
+                VStack(spacing: 14) {
+                    header
+                    coordinateCard
+                    metricsGrid
+                    configCard
+                    keepAliveCard
+                    logCard
+                    Color.clear.frame(height: 96)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 6)
+            }
+            .scrollIndicators(.hidden)
+
+            actionButton
+                .padding(.horizontal, 18)
+                .padding(.bottom, 10)
+        }
+        .tint(Theme.accent)
+        .preferredColorScheme(.dark)
+    }
+
+    // MARK: - 顶栏
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("GNSS Link")
+                    .font(.system(size: 25, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("iPhone 定位 · 共享给车机")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+
+            Spacer(minLength: 8)
+
+            GlassPill {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(statusColor)
+                        .frame(width: 7, height: 7)
+                    Text(model.statusText)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.9))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+            }
+        }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 8)
+    }
+
+    private var statusColor: Color {
+        if !model.running { return .white.opacity(0.35) }
+        return model.online ? Theme.ok : Theme.warn
+    }
+
+    // MARK: - 坐标
+
+    private var coordinateCard: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("当前位置")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.55))
+                    Spacer()
+                    Text("\(model.fixCount) 帧 · \(model.authText)权限")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.4))
+                }
+
+                Text(model.coordinateText)
+                    .font(.system(size: 21, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .minimumScaleFactor(0.55)
+                    .lineLimit(1)
+                    .contentTransition(.numericText())
+
+                HStack(spacing: 22) {
+                    inlineStat("水平精度", String(format: "%.0f m", model.accuracy))
+                    inlineStat("海拔", String(format: "%.0f m", model.altitude))
+                    inlineStat("速度", String(format: "%.1f km/h", model.speed * 3.6))
+                }
+            }
+            .padding(18)
+        }
+    }
+
+    private func inlineStat(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.45))
+            Text(value)
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.92))
+        }
+    }
+
+    // MARK: - 指标网格
+
+    private var metricsGrid: some View {
+        glassGroup(spacing: 10) {
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 10),
+                          GridItem(.flexible(), spacing: 10)],
+                spacing: 10
+            ) {
+                metric("发送帧数", "\(model.txCount)", "帧", Theme.accent)
+                metric("往返延迟", model.rttMs >= 0 ? "\(model.rttMs)" : "—", "ms", Theme.ok)
+                metric("源点年龄", model.fixAgeMs >= 0 ? "\(model.fixAgeMs)" : "—", "ms", Theme.warn)
+                metric("刷新率", "\(model.rateHz)", "Hz", Theme.accent)
+            }
+        }
+    }
+
+    private func metric(_ title: String, _ value: String, _ unit: String, _ tint: Color) -> some View {
+        GlassCard(cornerRadius: 20) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.5))
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(value)
+                        .font(.system(size: 22, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(tint)
+                        .contentTransition(.numericText())
+                    Text(unit)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.35))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+        }
+    }
+
+    @ViewBuilder
+    private func glassGroup<C: View>(spacing: CGFloat,
+                                     @ViewBuilder content: () -> C) -> some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content()
+            }
+        } else {
+            content()
+        }
+    }
+
+    // MARK: - 网络配置
+
+    private var configCard: some View {
+        GlassCard {
+            VStack(spacing: 0) {
+                configRow("接收端 IP") {
+                    TextField("192.168.1.8", text: $model.host)
+                        .keyboardType(.numbersAndPunctuation)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .multilineTextAlignment(.trailing)
+                        .font(.system(size: 16, design: .rounded))
+                        .monospacedDigit()
+                        .disabled(model.running)
+                        .opacity(model.running ? 0.45 : 1)
+                }
+                separator
+                configRow("接收端口") {
+                    IntField(placeholder: "7007", value: $model.port)
+                        .disabled(model.running)
+                        .opacity(model.running ? 0.45 : 1)
+                }
+                separator
+                configRow("本机端口") {
+                    IntField(placeholder: "7008", value: $model.localPort)
+                        .disabled(model.running)
+                        .opacity(model.running ? 0.45 : 1)
+                }
+                separator
+                configRow("房间码") {
+                    TextField("8888", text: $model.sid)
+                        .keyboardType(.numbersAndPunctuation)
+                        .multilineTextAlignment(.trailing)
+                        .font(.system(size: 16, design: .rounded))
+                        .monospacedDigit()
+                        .disabled(model.running)
+                        .opacity(model.running ? 0.45 : 1)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 6)
+        }
+    }
+
+    private var separator: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.08))
+            .frame(height: 0.5)
+    }
+
+    private func configRow<D: View>(_ title: String,
+                                    @ViewBuilder detail: () -> D) -> some View {
+        HStack(spacing: 12) {
+            Text(title)
+                .font(.system(size: 14))
+                .foregroundStyle(.white.opacity(0.7))
+            Spacer(minLength: 8)
+            detail()
+                .frame(maxWidth: 170)
+        }
+        .frame(height: 46)
+    }
+
+    // MARK: - 保活
+
+    private var keepAliveCard: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("静音音频保活")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.92))
+                        Text("锁屏后进程更不容易被挂起")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.45))
+                    }
+                    Spacer()
+                    Toggle("", isOn: $model.keepAudioOn)
+                        .labelsHidden()
+                        .disabled(model.running)
+                }
+
+                if model.needsAlwaysUpgrade {
+                    Button {
+                        model.requestAlwaysAuthorization()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "location.badge.clock")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("当前是「使用期间」，点此升级为「始终允许」")
+                                .font(.system(size: 11))
+                        }
+                        .foregroundStyle(Theme.warn)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(18)
+        }
+    }
+
+    // MARK: - 日志
+
+    private var logCard: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Button {
+                    withAnimation(.smooth(duration: 0.25)) {
+                        logsExpanded.toggle()
+                    }
+                } label: {
+                    HStack {
+                        Text("运行日志")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white.opacity(0.55))
+                        Spacer()
+                        Text("\(model.logs.count)")
+                            .font(.system(size: 11, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.35))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.35))
+                            .rotationEffect(.degrees(logsExpanded ? 0 : -90))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if logsExpanded {
+                    if model.logs.isEmpty {
+                        Text("暂无日志")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.3))
+                    } else {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 5) {
+                                ForEach(model.logs.suffix(60)) { entry in
+                                    HStack(alignment: .top, spacing: 8) {
+                                        Text(entry.timestamp)
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(.white.opacity(0.28))
+                                        Text(entry.text)
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(.white.opacity(0.6))
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(height: 124)
+                        .scrollIndicators(.hidden)
+                    }
+                }
+            }
+            .padding(18)
+        }
+    }
+
+    // MARK: - 主按钮
+
+    private var actionButton: some View {
+        PrimaryActionButton(
+            title: model.running ? "停止共享" : "开始共享",
+            systemImage: model.running ? "stop.fill" : "location.fill",
+            tint: model.running ? Theme.bad : Theme.accent
+        ) {
+            let generator = UIImpactFeedbackGenerator(style: .soft)
+            generator.impactOccurred()
+            model.toggle()
+        }
+    }
+}

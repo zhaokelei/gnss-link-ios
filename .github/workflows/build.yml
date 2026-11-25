@@ -1,0 +1,143 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # macos-latest 会跟到最新的 macOS 镜像，才有 Xcode 26+（iOS 26 SDK，液态玻璃 API 依赖它）
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    env:
+      # 用 secrets 是否为空决定走「自签」还是「未签名」两条路径
+      HAS_CERT: ${{ secrets.SIGNING_P12_BASE64 != '' }}
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 选择 Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: 打印环境
+        run: |
+          xcodebuild -version
+          sw_vers
+
+      - name: 安装 XcodeGen
+        run: brew install xcodegen
+
+      - name: 生成 Xcode 工程
+        run: |
+          xcodegen generate
+          ls -la
+
+      - name: 导入签名证书
+        if: env.HAS_CERT == 'true'
+        env:
+          P12_BASE64: ${{ secrets.SIGNING_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.SIGNING_P12_PASSWORD }}
+          PROFILE_BASE64: ${{ secrets.PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 1800 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+
+          echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | sed 's/"//g')
+
+          if [ -n "${PROFILE_BASE64:-}" ]; then
+            mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+            echo "$PROFILE_BASE64" | base64 --decode > "$HOME/Library/MobileDevice/Provisioning Profiles/gnsslink.mobileprovision"
+          fi
+
+      - name: 编译（已签名）
+        if: env.HAS_CERT == 'true'
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project GNSSLink.xcodeproj \
+            -scheme GNSSLink \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            ARCHS=arm64 \
+            DEVELOPMENT_TEAM="${{ secrets.APPLE_TEAM_ID }}" \
+            CODE_SIGN_STYLE=Manual \
+            PROVISIONING_PROFILE_SPECIFIER="${{ secrets.PROVISIONING_PROFILE_NAME }}" \
+            build
+
+      - name: 编译（未签名）
+        if: env.HAS_CERT != 'true'
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project GNSSLink.xcodeproj \
+            -scheme GNSSLink \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: 打包 IPA
+        run: |
+          set -euo pipefail
+          APP="build/Build/Products/Release-iphoneos/GNSSLink.app"
+          test -d "$APP" || { echo "找不到 $APP"; exit 1; }
+
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
+          if [ "$HAS_CERT" = "true" ]; then
+            NAME="GNSSLink-${VERSION}-signed.ipa"
+          else
+            NAME="GNSSLink-${VERSION}-unsigned.ipa"
+          fi
+
+          zip -qry "$NAME" Payload
+          echo "IPA_NAME=$NAME" >> "$GITHUB_ENV"
+          ls -lh "$NAME"
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: gnsslink-ipa
+          path: "*.ipa"
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: 写入构建摘要
+        run: |
+          {
+            echo "## 构建完成"
+            echo ""
+            echo "- 产物：\`$IPA_NAME\`"
+            if [ "$HAS_CERT" = "true" ]; then
+              echo "- 签名：自签证书（development / ad-hoc）"
+            else
+              echo "- 签名：未签名。需要用 AltStore / Sideloadly 以你自己的 Apple ID 重签后安装（免费账号 7 天有效期）"
+            fi
+            echo ""
+            echo "安装步骤见仓库 \`docs/signing.md\`。"
+          } >> "$GITHUB_STEP_SUMMARY"
