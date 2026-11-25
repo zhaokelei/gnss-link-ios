@@ -11,6 +11,9 @@ concurrency:
 
 jobs:
   build:
+    # 私有仓库跑 macOS runner 需要付费额度，账户没额度时 job 会直接起不来。
+    # 这里显式跳过，避免私有状态下每次推送都留一个红叉；需要编译时把仓库临时转公开再手动触发。
+    if: ${{ !github.event.repository.private }}
     # macos-latest 会跟到最新的 macOS 镜像，才有 Xcode 26+（iOS 26 SDK，液态玻璃 API 依赖它）
     runs-on: macos-latest
     timeout-minutes: 30

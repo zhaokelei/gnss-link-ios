@@ -12,7 +12,7 @@
 - 主按钮带 `.interactive()`，触摸有缩放与高光反馈
 - 背景保留两团模糊色斑，玻璃才有可折射的内容
 - 尊重系统「减弱透明度」辅助功能开关
-- iOS 27 上自动继承 v2 材质（更强的背景扩散、系统级透明度滑块），不需要改代码
+- iOS 27 上自动获得 v2 材质：背景扩散更强、层次更分明，并跟随系统设置里的透明度滑块。这一层是系统行为，**不需要改代码也不需要新的 API**，同一份二进制在 iOS 27 上就是这个效果
 - 低于 iOS 26 自动降级为 `.ultraThinMaterial`
 
 ## 后台不断流：做了四层
@@ -69,6 +69,8 @@ gh repo edit zhaokelei/gnss-link-ios --visibility private --accept-visibility-ch
 ```
 
 注意切换公开期间仓库内容（含提交历史）对所有人可见，别在这个窗口期推送任何密钥。
+
+workflow 里加了 `if: !github.event.repository.private`，所以仓库在私有状态下编译任务会被跳过（显示 skipped，不是失败），转公开后再在 Actions 页面点 **Run workflow** 即可。
 
 ## 安装（临时签名）
 
