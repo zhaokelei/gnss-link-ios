@@ -68,7 +68,10 @@ final class AppModel: ObservableObject {
     // MARK: - 初始化
 
     init() {
-        host = defaults.string(forKey: Key.host) ?? ""
+        let environment = ProcessInfo.processInfo.environment
+
+        // 允许用环境变量预填接收端地址，CI 截图时用得上
+        host = environment["GNSSLINK_HOST"] ?? defaults.string(forKey: Key.host) ?? ""
 
         let savedPort = defaults.integer(forKey: Key.port)
         port = savedPort == 0 ? LinkProtocol.defaultPort : savedPort

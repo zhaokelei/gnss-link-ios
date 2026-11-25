@@ -32,6 +32,14 @@ struct RootView: View {
         }
         .tint(Theme.accent)
         .preferredColorScheme(.dark)
+        .onAppear {
+            #if DEBUG
+            // 仅用于自动化截图：带 -autostart 启动参数时直接进入运行态
+            if ProcessInfo.processInfo.arguments.contains("-autostart"), !model.running {
+                model.start()
+            }
+            #endif
+        }
     }
 
     // MARK: - 顶栏
