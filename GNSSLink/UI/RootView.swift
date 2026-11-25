@@ -19,7 +19,7 @@ struct RootView: View {
                     configCard
                     keepAliveCard
                     logCard
-                    Color.clear.frame(height: 96)
+                    Color.clear.frame(height: 124)
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 6)
@@ -133,8 +133,8 @@ struct RootView: View {
                 spacing: 10
             ) {
                 metric("发送帧数", "\(model.txCount)", "帧", Theme.accent)
-                metric("往返延迟", model.rttMs >= 0 ? "\(model.rttMs)" : "—", "ms", Theme.ok)
-                metric("源点年龄", model.fixAgeMs >= 0 ? "\(model.fixAgeMs)" : "—", "ms", Theme.warn)
+                metric("往返延迟", model.rttMs >= 0 ? "\(model.rttMs)" : "--", "ms", Theme.ok)
+                metric("源点年龄", model.fixAgeMs >= 0 ? "\(model.fixAgeMs)" : "--", "ms", Theme.warn)
                 metric("刷新率", "\(model.rateHz)", "Hz", Theme.accent)
             }
         }

@@ -144,7 +144,8 @@ struct IntField: View {
     @Binding var value: Int
 
     var body: some View {
-        TextField(placeholder, value: $value, format: .number)
+        // 端口不能带千分位分隔符，否则会显示成 7,007
+        TextField(placeholder, value: $value, format: .number.grouping(.never))
             .keyboardType(.numberPad)
             .multilineTextAlignment(.trailing)
             .font(.system(size: 16, design: .rounded))
