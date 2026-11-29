@@ -12,6 +12,8 @@ struct InjectSetupSheet: View {
     @ObservedObject var injector: LocationInjector
     /// 隧道状态单独观察，否则它变了界面不刷新
     @ObservedObject var tunnel: DeviceTunnel
+    /// 六位码配对状态
+    @ObservedObject var pairing: PairingCoordinator
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
@@ -29,6 +31,7 @@ struct InjectSetupSheet: View {
                     header
                     checklistCard
                     recordCard
+                    onDevicePairingCard
                     if !message.isEmpty { messageCard }
                     tunnelCard
                     Color.clear.frame(height: 8)
@@ -102,8 +105,12 @@ struct InjectSetupSheet: View {
                 )
                 stepRow(
                     index: 3,
-                    title: "导入配对文件",
-                    detail: injector.hasRecord ? "已导入" : "RPPairing 文件，iOS 26 及以下需要电脑生成",
+                    title: "完成设备配对",
+                    detail: injector.hasRecord
+                        ? "已就绪"
+                        : (PairingCoordinator.supportsOnDevicePairing
+                            ? "用下方「开始本机配对」拿六位码，不需要电脑"
+                            : "iOS 26 及以下需要用电脑生成 RPPairing 文件后导入"),
                     done: injector.hasRecord
                 )
             }
@@ -213,6 +220,124 @@ struct InjectSetupSheet: View {
                     .foregroundStyle(.white.opacity(0.32))
             }
             .padding(18)
+        }
+    }
+
+    // MARK: - iOS 27 六位码配对
+
+    /// iOS 27 起可以完全在手机上完成配对，不需要电脑
+    @ViewBuilder
+    private var onDevicePairingCard: some View {
+        if PairingCoordinator.supportsOnDevicePairing {
+            GlassCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("本机配对")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.9))
+                        Spacer()
+                        Text(pairingStatusText)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(pairingStatusColor)
+                    }
+
+                    Text("iOS 27 及以上不需要电脑。点下面的按钮，App 会广播一个配对服务，"
+                         + "系统发现后给出一组六位码，你到「设置 → 隐私与安全性 → 开发者模式」里输入即可。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    // 六位码要用大字号展示，方便抄到设置里
+                    if case .showingPIN(let pin) = pairing.phase {
+                        VStack(spacing: 6) {
+                            Text(pin)
+                                .font(.system(size: 34, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Theme.accent)
+                                .tracking(6)
+                            Text("去 设置 → 隐私与安全性 → 开发者模式 输入这组码")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.white.opacity(0.45))
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Theme.accent.opacity(0.1),
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+
+                    // 进度提示：已经出码时不再显示，避免和六位码抢注意力
+                    if !pairing.progressText.isEmpty, !showingPINNow {
+                        Text(pairing.progressText)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.4))
+                    }
+
+                    Button {
+                        toggleOnDevicePairing()
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isPairingBusy {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(.white)
+                            }
+                            Text(isPairingBusy ? "取消配对" : "开始本机配对")
+                                .font(.system(size: 13, weight: .medium))
+                        }
+                        .foregroundStyle(.white.opacity(0.92))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 42)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffectContainerCompat(cornerRadius: 21)
+
+                    Text("配对期间需要连 Wi-Fi，并保持开发者模式开启。")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.32))
+                }
+                .padding(18)
+            }
+        }
+    }
+
+    private var isPairingBusy: Bool {
+        switch pairing.phase {
+        case .idle, .success, .failed: return false
+        default: return true
+        }
+    }
+
+    private var showingPINNow: Bool {
+        if case .showingPIN = pairing.phase { return true }
+        return false
+    }
+
+    private var pairingStatusText: String {
+        switch pairing.phase {
+        case .idle: return "未开始"
+        case .preparing: return "准备中"
+        case .waitingForSettings: return "等待系统"
+        case .showingPIN: return "待输入"
+        case .storing: return "保存中"
+        case .success: return "已完成"
+        case .failed: return "失败"
+        }
+    }
+
+    private var pairingStatusColor: Color {
+        switch pairing.phase {
+        case .success: return Theme.ok
+        case .failed: return Theme.bad
+        case .idle: return .white.opacity(0.4)
+        default: return Theme.warn
+        }
+    }
+
+    private func toggleOnDevicePairing() {
+        if isPairingBusy {
+            pairing.cancel()
+        } else {
+            pairing.start()
         }
     }
 

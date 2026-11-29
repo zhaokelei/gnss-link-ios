@@ -142,6 +142,134 @@ final class WrapPinBridge {
         )
     }
 
+    // MARK: - 六位码配对（iOS 27+）
+
+    /// 配对进度阶段，对应 C 头文件里的 stage 注释
+    enum PairingStage: Int32 {
+        case listenerReady = 1
+        case tcpIPv4 = 2
+        case tcpIPv6 = 3
+        case handshake = 4
+        case oldPairVerify = 5
+        case rejected = 6
+
+        var text: String {
+            switch self {
+            case .listenerReady: return "本机服务已广播"
+            case .tcpIPv4: return "系统已连接（IPv4）"
+            case .tcpIPv6: return "系统已连接（IPv6）"
+            case .handshake: return "正在握手"
+            case .oldPairVerify: return "系统走了旧的校验方式"
+            case .rejected: return "系统拒绝了本次配对"
+            }
+        }
+    }
+
+    /// 配对成功后的设备信息
+    struct PairingOutcome {
+        let deviceName: String
+        let deviceModel: String
+        let deviceUDID: String
+        /// 生成的 RPPairing 记录，直接存钥匙串
+        let record: Data
+        let altIRK: Data
+    }
+
+    /// 六位码配对会话。
+    ///
+    /// 流程（iOS 27+ 支持，18–26 必须用电脑生成文件）：
+    ///   1. 本机起一个 Bonjour 服务，广播 `_remotepairing-pairable-host._tcp`
+    ///   2. 系统发现后主动连过来，App 拿到一个六位码
+    ///   3. 用户到「设置 → 隐私与安全性 → 开发者模式」里输入这个码
+    ///   4. 握手完成，生成配对记录
+    ///
+    /// 全程不需要电脑，也不需要外部工具。
+    private var pairingSession: OpaquePointer?
+
+    /// 开始配对。回调都在主线程。
+    func startPairing(
+        deviceName: String = "GNSSLink",
+        deviceModel: String = "iPhone",
+        onAdvertisement: @escaping (PairingAdvertisement) -> Void,
+        onPIN: @escaping (String) -> Void,
+        onProgress: @escaping (PairingStage) -> Void,
+        onFinished: @escaping (Result<PairingOutcome, Error>) -> Void
+    ) {
+        cancelPairing()
+
+        guard let session = wp_remote_pairing_session_create() else {
+            onFinished(.failure(BridgeError.unknown))
+            return
+        }
+        pairingSession = session
+
+        let box = PairingCallbackBox(
+            onAdvertisement: onAdvertisement,
+            onPIN: onPIN,
+            onProgress: onProgress,
+            onFinished: onFinished
+        )
+        let context = Unmanaged.passRetained(box).toOpaque()
+        let sessionBits = UInt(bitPattern: session)
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            var result = WPRemotePairingResult()
+            let code = deviceName.withCString { hostName in
+                deviceModel.withCString { hostModel in
+                    wp_remote_pairing_session_run(
+                        session,
+                        hostName,
+                        hostModel,
+                        gnsslinkPairingReadyCallback,
+                        gnsslinkPairingPINCallback,
+                        gnsslinkPairingProgressCallback,
+                        context,
+                        &result
+                    )
+                }
+            }
+
+            // 把 C 结果拷成 Swift 值，再销毁
+            let message = result.error_message.map { String(cString: $0) } ?? ""
+            let name = result.device_name.map { String(cString: $0) } ?? ""
+            let model = result.device_model.map { String(cString: $0) } ?? ""
+            let udid = result.device_udid.map { String(cString: $0) } ?? ""
+            let record = result.pairing_record.map {
+                Data(bytes: $0, count: result.pairing_record_length)
+            }
+            let irk = result.host_alt_irk.map {
+                Data(bytes: $0, count: result.host_alt_irk_length)
+            }
+            wp_remote_pairing_result_destroy(&result)
+
+            DispatchQueue.main.async {
+                if let session = OpaquePointer(bitPattern: sessionBits) {
+                    wp_remote_pairing_session_destroy(session)
+                }
+                let box = Unmanaged<PairingCallbackBox>.fromOpaque(context).takeRetainedValue()
+
+                if code == 0, let record, !record.isEmpty {
+                    box.onFinished(.success(PairingOutcome(
+                        deviceName: name,
+                        deviceModel: model,
+                        deviceUDID: udid,
+                        record: record,
+                        altIRK: irk ?? Data()
+                    )))
+                } else {
+                    let reason = message.isEmpty ? "配对未完成（错误码 \(code)）" : message
+                    box.onFinished(.failure(BridgeError.invalidRecord(reason)))
+                }
+            }
+        }
+    }
+
+    func cancelPairing() {
+        guard let session = pairingSession else { return }
+        pairingSession = nil
+        wp_remote_pairing_session_cancel(session)
+    }
+
     // MARK: - 定位会话
 
     /// 启动定位注入会话。
@@ -270,4 +398,67 @@ private final class CallbackBox {
     init(onStarted: @escaping () -> Void) {
         self.onStarted = onStarted
     }
+}
+
+// MARK: - 六位码配对的广播信息与回调
+
+/// Rust 侧要求 App 广播的 Bonjour 记录
+struct PairingAdvertisement {
+    let serviceIdentifier: String
+    let port: Int32
+    let textRecords: [String: Data]
+}
+
+/// 配对回调的承载对象。C 侧只给 void*，把 Swift 闭包挂在这上面。
+private final class PairingCallbackBox {
+    let onAdvertisement: (PairingAdvertisement) -> Void
+    let onPIN: (String) -> Void
+    let onProgress: (WrapPinBridge.PairingStage) -> Void
+    let onFinished: (Result<WrapPinBridge.PairingOutcome, Error>) -> Void
+
+    init(onAdvertisement: @escaping (PairingAdvertisement) -> Void,
+         onPIN: @escaping (String) -> Void,
+         onProgress: @escaping (WrapPinBridge.PairingStage) -> Void,
+         onFinished: @escaping (Result<WrapPinBridge.PairingOutcome, Error>) -> Void) {
+        self.onAdvertisement = onAdvertisement
+        self.onPIN = onPIN
+        self.onProgress = onProgress
+        self.onFinished = onFinished
+    }
+}
+
+/// 广播信息就绪：App 必须立刻把它发布到 Bonjour，否则系统发现不了
+private let gnsslinkPairingReadyCallback: WPRemotePairingReadyCallback = {
+    context, serviceIdentifier, port, keys, values, count in
+    guard let context, let serviceIdentifier, let keys, let values else { return }
+
+    var records: [String: Data] = [:]
+    for index in 0..<Int(count) {
+        guard let key = keys[index], let value = values[index] else { continue }
+        records[String(cString: key)] = Data(String(cString: value).utf8)
+    }
+
+    let advertisement = PairingAdvertisement(
+        serviceIdentifier: String(cString: serviceIdentifier),
+        port: Int32(port),
+        textRecords: records
+    )
+    let box = Unmanaged<PairingCallbackBox>.fromOpaque(context).takeUnretainedValue()
+    DispatchQueue.main.async { box.onAdvertisement(advertisement) }
+}
+
+/// 六位码生成：展示给用户，让他去开发者模式里输入
+private let gnsslinkPairingPINCallback: WPRemotePairingPINCallback = { context, pin in
+    guard let context, let pin else { return }
+    let value = String(cString: pin)
+    let box = Unmanaged<PairingCallbackBox>.fromOpaque(context).takeUnretainedValue()
+    DispatchQueue.main.async { box.onPIN(value) }
+}
+
+/// 连接进度，仅用于界面提示
+private let gnsslinkPairingProgressCallback: WPRemotePairingProgressCallback = { context, stage in
+    guard let context else { return }
+    let value = WrapPinBridge.PairingStage(rawValue: stage) ?? .listenerReady
+    let box = Unmanaged<PairingCallbackBox>.fromOpaque(context).takeUnretainedValue()
+    DispatchQueue.main.async { box.onProgress(value) }
 }

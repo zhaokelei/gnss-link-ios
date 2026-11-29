@@ -22,7 +22,17 @@ enum LinkProtocol {
     static let tLoc = "LOC"
     static let tAck = "ACK"
     static let tBeat = "BEAT"
+
+    /// 发送端 -> 接收端：卫星状态快照，每 2 秒一次，不与定位帧同频
+    static let tSat = "SAT"
+
     static let tWho = "WHO"
     static let tHere = "HERE"
     static let tBye = "BYE"
+
+    /// 接收端 -> 广播：主动寻找发送端（发送端先启动、或换了地址时用）
+    static let tFind = "FIND"
+
+    /// 发送端 -> 接收端：回应 FIND，告诉对方我在，并带上自己的端口
+    static let tSend = "SEND"
 }

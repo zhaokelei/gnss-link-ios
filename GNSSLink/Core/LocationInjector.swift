@@ -51,6 +51,9 @@ final class LocationInjector: ObservableObject {
     /// 内置设备隧道。会话开始时自动拉起，停止后自动断开。
     let tunnel = DeviceTunnel()
 
+    /// iOS 27+ 的本机配对（六位码），不需要电脑
+    let pairing = PairingCoordinator()
+
     private var record: Data?
     private var endpoint: PairingServiceDiscovery.Endpoint?
     private var wantsInjection = false
@@ -64,6 +67,13 @@ final class LocationInjector: ObservableObject {
 
     init() {
         hasRecord = store.hasRecord
+        // 六位码配对成功后，把记录同步到注入器自己的缓存
+        pairing.onLog = { [weak self] text in
+            self?.log(text)
+        }
+        pairing.onPaired = { [weak self] in
+            self?.reloadRecord()
+        }
     }
 
     // MARK: - 配对记录
@@ -92,6 +102,16 @@ final class LocationInjector: ObservableObject {
         hasRecord = false
         stop()
         log("配对记录已删除")
+    }
+
+    /// 六位码配对成功后调用：从钥匙串重新读一遍，刷新状态。
+    func reloadRecord() {
+        let data = store.load()
+        record = data
+        hasRecord = data != nil
+        if hasRecord {
+            log("配对记录已就绪")
+        }
     }
 
     // MARK: - 注入控制

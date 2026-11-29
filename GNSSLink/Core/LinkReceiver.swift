@@ -138,6 +138,65 @@ final class LinkReceiver: NSObject, ObservableObject {
         udpThread = thread
 
         log("正在监听 UDP \(listenPort)，等待发送端…")
+
+        // 安卓发送端可能已经启动了，而且它不会一直广播 WHO。
+        // 我们主动往发现端口发 FIND，它收到会回 SEND，双方立刻握手。
+        startFindBeacon()
+    }
+
+    /// 周期性往发现端口发 FIND，直到收到第一帧为止。
+    ///
+    /// 为什么需要：安卓发送端的 `SendService` 只在启动时和每 3 秒广播 WHO，
+    /// 而它的 socket 绑在 `DISCOVERY_PORT` 上等回执。iOS 接收端如果不主动喊一声，
+    /// 就只能干等它下一轮 WHO，中间可能有几秒空白。
+    private func startFindBeacon() {
+        beaconTimer?.invalidate()
+        let timer = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
+            guard let self, self.udpRunning else { return }
+            // 已经有帧在进来就不用再喊了
+            if self.frameCount > 0 && self.lastPeerAt > 0 { return }
+            self.sendFind()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        beaconTimer = timer
+    }
+
+    private func sendFind() {
+        // 用一个独立的临时 socket 发广播，发完就关。
+        //
+        // 为什么不复用监听 socket：广播是发给 255.255.255.255 的，
+        // 本机会收到自己发的 FIND 并回一条 SEND 给自己，白跑一圈。
+        // 用临时 socket 的话，对方的 SEND 回到这个 socket，直接随关闭丢掉。
+        let sock = socket(AF_INET, SOCK_DGRAM, 0)
+        guard sock >= 0 else { return }
+        defer { close(sock) }
+
+        var on: Int32 = 1
+        setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &on, socklen_t(MemoryLayout<Int32>.size))
+
+        let body: [String: Any] = [
+            "v": LinkProtocol.version,
+            "t": LinkProtocol.tFind,
+            "sid": expectedSid,
+            "port": Int(listenPort),
+            "name": "iPhone"
+        ]
+        guard let payload = try? JSONSerialization.data(withJSONObject: body) else { return }
+
+        var target = sockaddr_in()
+        target.sin_family = sa_family_t(AF_INET)
+        target.sin_port = UInt16(LinkProtocol.defaultPort).bigEndian
+        target.sin_addr.s_addr = inet_addr("255.255.255.255")
+
+        _ = payload.withUnsafeBytes { raw -> Int in
+            guard let base = raw.baseAddress else { return -1 }
+            return withUnsafePointer(to: &target) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                    sendto(sock, base, payload.count, 0, sa,
+                           socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+        }
     }
 
     private func stopUdp() {
@@ -197,6 +256,17 @@ final class LinkReceiver: NSObject, ObservableObject {
 
     // MARK: - BLE 接收（GATT server）
 
+    /// 为什么这里只做 Peripheral，不开 Central：
+    ///
+    /// 安卓发送端的蓝牙走的是**经典蓝牙 RFCOMM**（`BtSender.kt` 里的
+    /// `createRfcommSocketToServiceRecord`），根本没有 BLE 角色。
+    /// 所以 iOS 这边无论开 Central 还是 Peripheral，都不可能连上安卓发送端的蓝牙。
+    ///
+    /// 安卓那侧唯一的 BLE 实现是 `BleServer.kt`，而它是接收端（车机）用的 GATT Server。
+    ///
+    /// 结论：iOS 接收端的蓝牙只服务 iOS 发送端（Central → Peripheral 配对正确）。
+    /// 想用蓝牙收安卓的定位，只能让安卓发送端补一个 BLE Central，
+    /// 由它来连本类这个 GATT Server —— 与 `BleLink.swift` 完全对称。
     private func startBle() {
         // 传 false 关掉系统弹窗，自己在界面提示
         let manager = CBPeripheralManager(
@@ -275,17 +345,39 @@ final class LinkReceiver: NSObject, ObservableObject {
 
         switch type {
         case LinkProtocol.tWho:
-            // 发送端在找接收端，回一个 HERE 让它记住我们
+            // 发送端在找接收端，回一个 HERE 让它记住我们。
+            // port 必须带上：安卓的 adoptPeer 用它当业务端口，缺了会退回来包源端口，
+            // 而源端口是本机临时端口，对方回心跳会打到空气里。
             let here: [String: Any] = [
                 "v": LinkProtocol.version,
                 "t": LinkProtocol.tHere,
                 "sid": expectedSid,
+                "port": Int(listenPort),
                 "name": "iPhone"
             ]
             if let payload = try? JSONSerialization.data(withJSONObject: here) {
                 _ = reply?(payload)
             }
             log("收到 \(peer) 的探测请求")
+
+        case LinkProtocol.tFind:
+            // 安卓接收端/发送端主动找人。回 SEND 告知我们的端口。
+            guard sid.isEmpty || sid == expectedSid else { return }
+            let send: [String: Any] = [
+                "v": LinkProtocol.version,
+                "t": LinkProtocol.tSend,
+                "sid": expectedSid,
+                "port": Int(listenPort),
+                "name": "iPhone"
+            ]
+            if let payload = try? JSONSerialization.data(withJSONObject: send) {
+                _ = reply?(payload)
+            }
+            log("收到 \(peer) 的主动发现")
+
+        case LinkProtocol.tSat:
+            // 卫星快照只用于界面展示，不参与定位注入
+            break
 
         case LinkProtocol.tLoc:
             guard sid == expectedSid else {
@@ -337,6 +429,11 @@ final class LinkReceiver: NSObject, ObservableObject {
 
     private func markPeerAlive(_ peer: String) {
         lastPeerAt = Date().timeIntervalSince1970
+        // 已经握手成功，不用再喊 FIND 了
+        if let timer = beaconTimer, timer.isValid {
+            timer.invalidate()
+            beaconTimer = nil
+        }
         if !peerConnected || peerName != peer {
             peerConnected = true
             peerName = peer
@@ -376,7 +473,9 @@ extension LinkReceiver: CBPeripheralManagerDelegate {
         case .poweredOn:
             blePoweredOn = true
             log("蓝牙已就绪")
-            if running { startAdvertising() }
+            if running {
+                startAdvertising()
+            }
 
         case .poweredOff:
             blePoweredOn = false
