@@ -76,6 +76,13 @@ final class BleLink: NSObject, ObservableObject {
 
     /// 待发送分片队列。新帧到来直接覆盖，避免旧帧积压拖慢车机上的蓝点
     private var pending: [Data] = []
+    /// 正在发送中的帧号，用于区分「已开始发」和「还没发」
+    private var inflightFrameId: UInt8?
+    /// 排队等待的下一帧（只留最新一帧，中间的直接丢）
+    private var queuedFrame: [Data]?
+    private var queuedFrameId: UInt8?
+    /// 最近一次发送的完整帧，接收端要求补发时用它
+    private var lastFrameData: Data?
     /// 接收分片缓存：frameId -> (index -> payload)
     private var rxFragments: [UInt8: [Int: Data]] = [:]
 
@@ -228,6 +235,9 @@ final class BleLink: NSObject, ObservableObject {
         downlinkChar = nil
         uplinkChar = nil
         pending.removeAll()
+        queuedFrame = nil
+        queuedFrameId = nil
+        inflightFrameId = nil
         rxFragments.removeAll()
         mtu = 0
         peerName = ""
@@ -247,8 +257,26 @@ final class BleLink: NSObject, ObservableObject {
         guard let data = frame.jsonData(sid: sid, seq: seq) else { return false }
 
         frameId &+= 1
-        // 覆盖而非排队：定位是「最新值有效」的流，积压的旧帧发出去只会让蓝点滞后
-        pending = fragment(data, frameId: frameId, char: char, peripheral: target)
+        lastFrameData = data
+        let packets = fragment(data, frameId: frameId, char: char, peripheral: target)
+        guard !packets.isEmpty else { return false }
+
+        // 关键：不能整体覆盖 pending。
+        // 一帧 200 字节拆成 2 片，如果第 1 片已发出、第 2 片还在队列里时新帧到来，
+        // 覆盖会让第 2 片永久丢失 —— 接收端拼不齐，那一帧等于没收到。
+        // 连续丢几帧，接收端就会报「N 秒没有新的定位帧」。
+        //
+        // 正确做法：丢弃「尚未开始发」的旧帧，但保留正在发送中的那一帧剩余分片。
+        // 用 frameId 区分：队列里只允许存在一个未完成的帧。
+        if let inflightId = inflightFrameId, inflightId != frameId {
+            // 旧帧还有残片没发完，先留着让它发完；新帧排队等下一轮
+            queuedFrame = packets
+            queuedFrameId = frameId
+        } else {
+            pending.append(contentsOf: packets)
+            inflightFrameId = frameId
+        }
+
         pump()
         return true
     }
@@ -279,14 +307,29 @@ final class BleLink: NSObject, ObservableObject {
     /// 逐包推送。控制器缓冲区满时靠 `peripheralIsReady` 回调续上。
     private func pump() {
         guard let target, target.state == .connected,
-              let char = downlinkChar, !pending.isEmpty else { return }
+              let char = downlinkChar else { return }
         guard target.canSendWriteWithoutResponse else { return }
+
+        if pending.isEmpty {
+            // 当前帧发完了，把排队的最新帧接上
+            inflightFrameId = nil
+            if let next = queuedFrame, let nextId = queuedFrameId {
+                pending = next
+                queuedFrame = nil
+                queuedFrameId = nil
+                inflightFrameId = nextId
+            } else {
+                return
+            }
+        }
 
         let packet = pending.removeFirst()
         target.writeValue(packet, for: char, type: .withoutResponse)
 
         if !pending.isEmpty {
             // 让出一轮 RunLoop，避免一口气写空队列把控制器缓冲区打爆
+            DispatchQueue.main.async { [weak self] in self?.pump() }
+        } else if queuedFrame != nil {
             DispatchQueue.main.async { [weak self] in self?.pump() }
         }
     }
@@ -340,6 +383,12 @@ final class BleLink: NSObject, ObservableObject {
             if let echoSid = object["sid"] as? String, echoSid != sid { return }
             onReceive?()
 
+            // 接收端 4 秒没收到定位帧时会发 BEAT 要求补发。
+            // 这里必须真的重发一次最新帧，否则接收端会一直停在旧坐标。
+            if type == LinkProtocol.tBeat {
+                resendLatest()
+            }
+
             if type == LinkProtocol.tAck,
                let echo = (object["echo"] as? NSNumber)?.int64Value, echo > 0 {
                 let rtt = Int(now * 1000) - Int(echo)
@@ -354,6 +403,28 @@ final class BleLink: NSObject, ObservableObject {
         default:
             break
         }
+    }
+
+    /// 重发最近一帧。用新的 frameId，避免接收端把它当成重复帧丢掉。
+    private func resendLatest() {
+        guard let target, target.state == .connected,
+              let char = downlinkChar,
+              let data = lastFrameData else { return }
+
+        frameId &+= 1
+        let packets = fragment(data, frameId: frameId, char: char, peripheral: target)
+        guard !packets.isEmpty else { return }
+
+        // 补发优先级最高：直接插到队首，但不动正在发送中的帧
+        if inflightFrameId == nil {
+            pending.insert(contentsOf: packets, at: 0)
+            inflightFrameId = frameId
+        } else {
+            queuedFrame = packets
+            queuedFrameId = frameId
+        }
+        pump()
+        log("接收端请求补发，已重发最新帧")
     }
 
     // MARK: - 工具
