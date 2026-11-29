@@ -32,7 +32,8 @@ struct RootView: View {
                         injectCard
                     }
                     logCard
-                    Color.clear.frame(height: 4)
+                    // 给底部悬浮按钮留出空间，否则最后一张卡片会被盖住
+                    Color.clear.frame(height: 76)
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 6)
@@ -43,6 +44,15 @@ struct RootView: View {
             actionButton
                 .padding(.horizontal, 18)
                 .padding(.bottom, 10)
+                .background(
+                    // 按钮下方加一层渐变，避免滚动内容透上来干扰可读性
+                    LinearGradient(
+                        colors: [Color.black.opacity(0), Color.black.opacity(0.55)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .ignoresSafeArea()
+                )
         }
         .tint(Theme.accent)
         .preferredColorScheme(.dark)
@@ -210,9 +220,16 @@ struct RootView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.55))
                     Spacer()
-                    Text("\(model.fixCount) 帧 · \(model.authText)权限")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.4))
+                    // 接收端不采集本机定位，不显示定位权限，改显示链路是否在线
+                    if model.role == .sender {
+                        Text("\(model.fixCount) 帧 · \(model.authText)权限")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.4))
+                    } else {
+                        Text(model.online ? "接收中 · \(model.rxCount) 帧" : "等待发送端")
+                            .font(.system(size: 11))
+                            .foregroundStyle(model.online ? Theme.ok : .white.opacity(0.4))
+                    }
                 }
 
                 Text(model.coordinateText)
@@ -267,7 +284,10 @@ struct RootView: View {
                               GridItem(.flexible(), spacing: 10)],
                     spacing: 10
                 ) {
-                    metric("发送帧数", "\(model.txCount)", "帧", Theme.accent)
+                    // 接收端显示收到多少帧，发送端显示发出多少帧
+                    metric(model.role == .sender ? "发送帧数" : "接收帧数",
+                           "\(model.role == .sender ? model.txCount : model.rxCount)",
+                           "帧", Theme.accent)
                     metric("往返延迟", model.rttMs >= 0 ? "\(model.rttMs)" : "--", "ms", Theme.ok)
                     metric("源点年龄", model.fixAgeMs >= 0 ? "\(model.fixAgeMs)" : "--", "ms", Theme.warn)
                     metric("刷新率", "\(model.rateHz)", "Hz", Theme.accent)
