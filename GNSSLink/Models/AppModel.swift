@@ -34,6 +34,14 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 角色：发送端（采集本机 GPS 发出去）或接收端（收别人的坐标注入系统）
+    @Published var role: AppRole {
+        didSet {
+            defaults.set(role.rawValue, forKey: Key.role)
+            if running { stop() }
+        }
+    }
+
     // MARK: - 运行状态
 
     @Published private(set) var running = false
@@ -51,6 +59,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var fixAgeMs: Int64 = -1
     @Published private(set) var rateHz = 0
     @Published private(set) var authStatus: CLAuthorizationStatus = .notDetermined
+    /// 接收端：最近一次发送端广播的房间码
+    @Published private(set) var lastRemoteSid = ""
 
     @Published private(set) var logs: [LogEntry] = []
 
@@ -59,6 +69,8 @@ final class AppModel: ObservableObject {
     private let defaults = UserDefaults.standard
     private let link = UdpLink()
     let ble = BleLink()
+    let receiver = LinkReceiver()
+    let injector = LocationInjector()
     private let engine = LocationEngine()
     private let audio = KeepAliveAudio()
 
@@ -75,6 +87,7 @@ final class AppModel: ObservableObject {
         static let localPort = "gnsslink.localPort"
         static let keepAudio = "gnsslink.keepAudio"
         static let mode = "gnsslink.linkMode"
+        static let role = "gnsslink.role"
     }
 
     // MARK: - 初始化
@@ -103,6 +116,17 @@ final class AppModel: ObservableObject {
         if let forced = environment["GNSSLINK_MODE"],
            let forcedMode = LinkMode(rawValue: forced) {
             mode = forcedMode
+        }
+
+        if let savedRole = defaults.string(forKey: Key.role),
+           let parsed = AppRole(rawValue: savedRole) {
+            role = parsed
+        } else {
+            role = .sender
+        }
+        if let forcedRole = environment["GNSSLINK_ROLE"],
+           let parsed = AppRole(rawValue: forcedRole) {
+            role = forcedRole
         }
 
         if let audioFlag = defaults.object(forKey: Key.keepAudio) as? Bool {
@@ -160,6 +184,39 @@ final class AppModel: ObservableObject {
         audio.onLog = { [weak self] message in
             self?.appendLog(message)
         }
+
+        // 接收端：收到一帧就交给注入器
+        receiver.onLog = { [weak self] message in
+            self?.appendLog(message)
+        }
+        receiver.onFrame = { [weak self] frame, sid in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.rxCount += 1
+                self.lat = frame.lat
+                self.lon = frame.lon
+                self.accuracy = frame.accuracy
+                self.altitude = frame.altitude
+                self.speed = frame.speed
+                self.bearing = frame.bearing
+                self.fixCount += 1
+                self.lastFixDate = Date()
+                self.lastBaseAgeMs = frame.srcAgeMs
+                self.fixAgeMs = frame.srcAgeMs
+                self.online = true
+                if !sid.isEmpty { self.lastRemoteSid = sid }
+                // 注入器自己会做频率限制，这里直接转
+                self.injector.update(latitude: frame.lat, longitude: frame.lon)
+            }
+        }
+
+        injector.onLog = { [weak self] message in
+            self?.appendLog(message)
+        }
+        // 注入器的状态要反映到界面
+        injector.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &bag)
     }
 
     // MARK: - 控制
@@ -171,11 +228,23 @@ final class AppModel: ObservableObject {
         let finalSid = room.isEmpty ? LinkProtocol.defaultSid : room
         if room.isEmpty { sid = finalSid }
 
-        // 局域网需要先校验地址；蓝牙走自动发现，不要求填 IP
-        if mode == .wifi {
-            let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !address.isEmpty else {
-                appendLog("请先填写接收端 IP，或切换到蓝牙模式")
+        if role == .sender {
+            // 发送端：局域网需要先校验地址；蓝牙走自动发现，不要求填 IP
+            if mode == .wifi {
+                let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !address.isEmpty else {
+                    appendLog("请先填写接收端 IP，或切换到蓝牙模式")
+                    return
+                }
+                guard (1...65535).contains(port) else {
+                    appendLog("端口不合法：\(port)")
+                    return
+                }
+            }
+        } else {
+            // 接收端：必须先有配对记录，否则注入无从谈起
+            guard injector.hasRecord else {
+                appendLog("接收端需要先导入配对文件，见下方「定位注入」")
                 return
             }
             guard (1...65535).contains(port) else {
@@ -192,17 +261,28 @@ final class AppModel: ObservableObject {
         rttMs = -1
         rateHz = 0
         lastRateCount = 0
+        lastRemoteSid = ""
 
-        guard openLink(sid: finalSid) else {
-            running = false
-            return
+        if role == .sender {
+            guard openLink(sid: finalSid) else {
+                running = false
+                return
+            }
+            engine.start()
+            if keepAudioOn { audio.start() }
+            appendLog("开始共享定位 · \(mode.title)")
+        } else {
+            receiver.start(mode: receiverMode, port: port, sid: finalSid)
+            injector.start()
+            appendLog("开始接收 · \(receiverMode.title)")
         }
 
-        engine.start()
-        if keepAudioOn { audio.start() }
-
         startRefreshTimer()
-        appendLog("开始共享定位 · \(mode.title)")
+    }
+
+    /// 接收端复用同一套链路枚举，但语义是「在哪个通道上等发送端」
+    var receiverMode: LinkReceiver.Mode {
+        mode == .ble ? .ble : .udp
     }
 
     /// 按当前链路打开通道。局域网失败要回滚，蓝牙是异步连，启动即视为成功。
@@ -227,14 +307,19 @@ final class AppModel: ObservableObject {
         let room = sid.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalSid = room.isEmpty ? LinkProtocol.defaultSid : room
 
-        closeLink()
         online = false
         rttMs = -1
         appendLog("切换链路 → \(mode.title)")
 
-        if !openLink(sid: finalSid) {
-            appendLog("链路切换失败，已停止共享")
-            stop()
+        if role == .sender {
+            closeLink()
+            if !openLink(sid: finalSid) {
+                appendLog("链路切换失败，已停止共享")
+                stop()
+            }
+        } else {
+            // 接收端换通道要连监听一起重建，但注入会话可以保留
+            receiver.start(mode: receiverMode, port: port, sid: finalSid)
         }
     }
 
@@ -242,17 +327,22 @@ final class AppModel: ObservableObject {
         guard running else { return }
         running = false
 
-        // 先停定位，避免停止过程中还有新帧进入发送队列
-        engine.stop()
-        closeLink()
-        audio.stop()
+        if role == .sender {
+            // 先停定位，避免停止过程中还有新帧进入发送队列
+            engine.stop()
+            closeLink()
+            audio.stop()
+        } else {
+            receiver.stop()
+            injector.stop()
+        }
 
         refreshTimer?.invalidate()
         refreshTimer = nil
 
         online = false
         rateHz = 0
-        appendLog("已停止共享")
+        appendLog("已停止")
     }
 
     func toggle() {
@@ -343,12 +433,26 @@ final class AppModel: ObservableObject {
 
     var statusText: String {
         if !running { return "未启动" }
+        if role == .receiver {
+            if online { return "接收中" }
+            return receiverMode == .ble ? "等待蓝牙" : "等待发送端"
+        }
         if online { return "已连接" }
         return mode == .ble ? "等待蓝牙" : "等待接收端"
     }
 
     /// 链路目标描述，显示在指标区上方
     var targetText: String {
+        if role == .receiver {
+            switch receiverMode {
+            case .udp:
+                return "监听 UDP \(port) · 房间码 \(sid)"
+            case .ble:
+                return receiver.bleAdvertising
+                    ? "蓝牙广播中 · \(receiver.peerName.isEmpty ? "等待连接" : receiver.peerName)"
+                    : "蓝牙未广播"
+            }
+        }
         switch mode {
         case .wifi:
             let address = host.trimmingCharacters(in: .whitespacesAndNewlines)

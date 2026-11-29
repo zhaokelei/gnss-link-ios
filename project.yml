@@ -8,8 +8,8 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "1.2.0"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "1.3.0"
+    CURRENT_PROJECT_VERSION: "4"
     SWIFT_VERSION: "5.0"
 
 targets:
@@ -21,6 +21,11 @@ targets:
       - path: GNSSLink
         excludes:
           - "Info.plist"
+    dependencies:
+      # 定位注入用的原生桥接层（Rust + idevice，MIT）。
+      # 提供远程配对与 com.apple.dt.simulatelocation 客户端。
+      - framework: Frameworks/WrapPinPairingFFI.xcframework
+        embed: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cn.iqiq.gnsslink
@@ -30,6 +35,10 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         SUPPORTS_MACCATALYST: "NO"
         ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+        # 静态库依赖 libresolv 做 mDNS 解析，libc++ 供 Rust 运行时使用
+        OTHER_LDFLAGS: "$(inherited) -ObjC"
+        # Rust 静态库没有签名，跳过它的签名检查
+        CODE_SIGNING_ALLOWED: "YES"
 
 schemes:
   GNSSLink:

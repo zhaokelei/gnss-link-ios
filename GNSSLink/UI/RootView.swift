@@ -8,6 +8,7 @@ struct RootView: View {
     @State private var logsExpanded = false
     @State private var showScan = false
     @State private var showBle = false
+    @State private var showInject = false
     @Namespace private var glassNamespace
 
     var body: some View {
@@ -21,10 +22,15 @@ struct RootView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, -8)
                         .padding(.bottom, 2)
+                    rolePicker
                     coordinateCard
                     metricsGrid
                     configCard
-                    keepAliveCard
+                    if model.role == .sender {
+                        keepAliveCard
+                    } else {
+                        injectCard
+                    }
                     logCard
                     Color.clear.frame(height: 4)
                 }
@@ -60,6 +66,12 @@ struct RootView: View {
         .sheet(isPresented: $showBle) {
             BleSheet(ble: model.ble)
                 .presentationDetents([.medium, .large])
+                .presentationBackground(.thinMaterial)
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showInject) {
+            InjectSetupSheet(injector: model.injector)
+                .presentationDetents([.large])
                 .presentationBackground(.thinMaterial)
                 .presentationDragIndicator(.visible)
         }
@@ -100,6 +112,92 @@ struct RootView: View {
     private var statusColor: Color {
         if !model.running { return .white.opacity(0.35) }
         return model.online ? Theme.ok : Theme.warn
+    }
+
+    // MARK: - 角色切换
+
+    private var rolePicker: some View {
+        HStack(spacing: 6) {
+            ForEach(AppRole.allCases) { item in
+                let selected = model.role == item
+                Button {
+                    guard !model.running else { return }
+                    withAnimation(.smooth(duration: 0.22)) {
+                        model.role = item
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: item.symbol)
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(item.title)
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .foregroundStyle(selected ? .white : .white.opacity(0.55))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 34)
+                    .background(
+                        Capsule().fill(selected
+                                       ? Theme.accent.opacity(0.85)
+                                       : Color.white.opacity(0.06))
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(model.running)
+                .opacity(model.running && !selected ? 0.4 : 1)
+            }
+        }
+    }
+
+    // MARK: - 定位注入卡片（接收端专用）
+
+    private var injectCard: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 12) {
+                Button {
+                    showInject = true
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("定位注入")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.92))
+                            Text(model.injector.phase.text)
+                                .font(.system(size: 11))
+                                .foregroundStyle(injectColor)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.3))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if !model.injector.hasRecord {
+                    Text("需要先导入配对文件才能注入系统定位")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.warn.opacity(0.85))
+                } else if model.injector.injectedCount > 0 {
+                    HStack(spacing: 18) {
+                        inlineStat("已注入", "\(model.injector.injectedCount)")
+                        inlineStat("纬度", String(format: "%.6f", model.injector.lastLatitude))
+                        inlineStat("经度", String(format: "%.6f", model.injector.lastLongitude))
+                    }
+                }
+            }
+            .padding(18)
+        }
+    }
+
+    private var injectColor: Color {
+        switch model.injector.phase {
+        case .injecting: return Theme.ok
+        case .failed: return Theme.bad
+        case .idle: return .white.opacity(0.45)
+        default: return Theme.warn
+        }
     }
 
     // MARK: - 坐标
@@ -222,73 +320,10 @@ struct RootView: View {
                     .padding(.vertical, 10)
                 separator
 
-                if model.mode == .wifi {
-                    HStack(spacing: 10) {
-                        Text("接收端 IP")
-                            .font(.system(size: 14))
-                            .foregroundStyle(.white.opacity(0.7))
-                        Spacer(minLength: 6)
-                        TextField("192.168.1.8", text: $model.host)
-                            .keyboardType(.numbersAndPunctuation)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .multilineTextAlignment(.trailing)
-                            .font(.system(size: 16, design: .rounded))
-                            .monospacedDigit()
-                            .disabled(model.running)
-                            .opacity(model.running ? 0.45 : 1)
-                            .frame(maxWidth: 130)
-                        Button {
-                            showScan = true
-                        } label: {
-                            Image(systemName: "dot.radiowaves.left.and.right")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Theme.accent)
-                                .frame(width: 30, height: 30)
-                                .background(Color.white.opacity(0.09), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(model.running)
-                        .opacity(model.running ? 0.4 : 1)
-                    }
-                    .frame(height: 46)
-                    separator
-                    configRow("接收端口") {
-                        IntField(placeholder: "7007", value: $model.port)
-                            .disabled(model.running)
-                            .opacity(model.running ? 0.45 : 1)
-                    }
-                    separator
-                    configRow("本机端口") {
-                        IntField(placeholder: "7008", value: $model.localPort)
-                            .disabled(model.running)
-                            .opacity(model.running ? 0.45 : 1)
-                    }
+                if model.role == .receiver {
+                    receiverConfigRows
                 } else {
-                    Button {
-                        showBle = true
-                    } label: {
-                        HStack(spacing: 10) {
-                            Text("蓝牙接收端")
-                                .font(.system(size: 14))
-                                .foregroundStyle(.white.opacity(0.7))
-                            Spacer(minLength: 6)
-                            Text(model.targetText)
-                                .font(.system(size: 13))
-                                .foregroundStyle(model.ble.connected
-                                                 ? Theme.ok : .white.opacity(0.45))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.3))
-                        }
-                        .frame(height: 46)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(model.running)
-                    .opacity(model.running ? 0.55 : 1)
+                    senderConfigRows
                 }
 
                 separator
@@ -304,6 +339,127 @@ struct RootView: View {
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 6)
+        }
+    }
+
+    /// 发送端：填目标地址
+    @ViewBuilder
+    private var senderConfigRows: some View {
+        if model.mode == .wifi {
+            HStack(spacing: 10) {
+                Text("接收端 IP")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.white.opacity(0.7))
+                Spacer(minLength: 6)
+                TextField("192.168.1.8", text: $model.host)
+                    .keyboardType(.numbersAndPunctuation)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .multilineTextAlignment(.trailing)
+                    .font(.system(size: 16, design: .rounded))
+                    .monospacedDigit()
+                    .disabled(model.running)
+                    .opacity(model.running ? 0.45 : 1)
+                    .frame(maxWidth: 130)
+                Button {
+                    showScan = true
+                } label: {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 30, height: 30)
+                        .background(Color.white.opacity(0.09), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(model.running)
+                .opacity(model.running ? 0.4 : 1)
+            }
+            .frame(height: 46)
+            separator
+            configRow("接收端口") {
+                IntField(placeholder: "7007", value: $model.port)
+                    .disabled(model.running)
+                    .opacity(model.running ? 0.45 : 1)
+            }
+            separator
+            configRow("本机端口") {
+                IntField(placeholder: "7008", value: $model.localPort)
+                    .disabled(model.running)
+                    .opacity(model.running ? 0.45 : 1)
+            }
+        } else {
+            Button {
+                showBle = true
+            } label: {
+                HStack(spacing: 10) {
+                    Text("蓝牙接收端")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.7))
+                    Spacer(minLength: 6)
+                    Text(model.targetText)
+                        .font(.system(size: 13))
+                        .foregroundStyle(model.ble.connected
+                                         ? Theme.ok : .white.opacity(0.45))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.3))
+                }
+                .frame(height: 46)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.running)
+            .opacity(model.running ? 0.55 : 1)
+        }
+    }
+
+    /// 接收端：只需要监听端口，不需要目标地址
+    @ViewBuilder
+    private var receiverConfigRows: some View {
+        if model.mode == .wifi {
+            configRow("监听端口") {
+                IntField(placeholder: "7007", value: $model.port)
+                    .disabled(model.running)
+                    .opacity(model.running ? 0.45 : 1)
+            }
+            separator
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(model.online ? Theme.ok : Color.white.opacity(0.25))
+                    .frame(width: 6, height: 6)
+                Text(model.online
+                     ? "发送端已连接 · \(model.lastRemoteSid.isEmpty ? "—" : "房间码 \(model.lastRemoteSid)")"
+                     : "等待发送端广播")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.45))
+                Spacer()
+            }
+            .frame(height: 40)
+        } else {
+            HStack(spacing: 10) {
+                Text("蓝牙广播")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.white.opacity(0.7))
+                Spacer(minLength: 6)
+                Text(model.receiver.bleAdvertising ? "已开启" : "未开启")
+                    .font(.system(size: 13))
+                    .foregroundStyle(model.receiver.bleAdvertising
+                                     ? Theme.ok : .white.opacity(0.4))
+            }
+            .frame(height: 46)
+            separator
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(model.online ? Theme.ok : Color.white.opacity(0.25))
+                    .frame(width: 6, height: 6)
+                Text(model.online ? "发送端已连接" : "等待发送端连接")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.45))
+                Spacer()
+            }
+            .frame(height: 40)
         }
     }
 
@@ -460,8 +616,12 @@ struct RootView: View {
 
     private var actionButton: some View {
         PrimaryActionButton(
-            title: model.running ? "停止共享" : "开始共享",
-            systemImage: model.running ? "stop.fill" : "location.fill",
+            title: model.running
+                ? (model.role == .sender ? "停止共享" : "停止接收")
+                : (model.role == .sender ? "开始共享" : "开始接收"),
+            systemImage: model.running
+                ? "stop.fill"
+                : (model.role == .sender ? "location.fill" : "location.fill.viewfinder"),
             tint: model.running ? Theme.bad : Theme.accent
         ) {
             let generator = UIImpactFeedbackGenerator(style: .soft)

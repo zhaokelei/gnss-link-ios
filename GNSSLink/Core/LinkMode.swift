@@ -28,3 +28,35 @@ enum LinkMode: String, CaseIterable, Identifiable {
         }
     }
 }
+
+/// 角色：发送端采集本机 GPS 发出去，接收端收别人的坐标注入系统定位。
+///
+/// 接收端依赖「开发者定位模拟通道」，需要开发者模式 + 配对记录 + 回环隧道，
+/// 三者缺一不可。具体见 docs/injection.md。
+enum AppRole: String, CaseIterable, Identifiable {
+    case sender
+    case receiver
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .sender: return "发送"
+        case .receiver: return "接收"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .sender: return "location.fill"
+        case .receiver: return "location.fill.viewfinder"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .sender: return "把本机 GPS 发给另一台设备"
+        case .receiver: return "收别人的坐标，注入本机定位"
+        }
+    }
+}

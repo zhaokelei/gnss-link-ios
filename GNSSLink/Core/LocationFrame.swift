@@ -22,6 +22,24 @@ struct LocationFrame {
     /// 接收端用它加本地流逝时间算源点年龄，因此两端不需要时钟同步。
     let srcAgeMs: Int64
 
+    /// 接收端用：直接按字段构造，字段来自收到的 JSON
+    init(lat: Double, lon: Double, altitude: Double, accuracy: Double,
+         speed: Double, bearing: Double, verticalAccuracy: Double,
+         speedAccuracy: Double, bearingAccuracy: Double,
+         timeMs: Int64, srcAgeMs: Int64) {
+        self.lat = lat
+        self.lon = lon
+        self.altitude = altitude
+        self.accuracy = accuracy
+        self.speed = speed
+        self.bearing = bearing
+        self.verticalAccuracy = verticalAccuracy
+        self.speedAccuracy = speedAccuracy
+        self.bearingAccuracy = bearingAccuracy
+        self.timeMs = timeMs
+        self.srcAgeMs = srcAgeMs
+    }
+
     init(location: CLLocation) {
         // 保留 7 位小数 ≈ 1 厘米，足够且能压小 JSON
         func round(_ value: Double, _ digits: Int) -> Double {
