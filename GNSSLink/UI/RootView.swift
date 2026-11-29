@@ -51,7 +51,10 @@ struct RootView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .font(.system(size: 10))
-                            Text("需要先导入配对文件才能注入系统定位")
+                            // iOS 27 走六位码，不该再让用户以为要去弄文件
+                            Text(PairingCoordinator.supportsOnDevicePairing
+                                 ? "还需要完成本机配对才能注入定位"
+                                 : "需要先导入配对文件才能注入系统定位")
                                 .font(.system(size: 11))
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 9, weight: .semibold))

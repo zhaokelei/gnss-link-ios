@@ -218,6 +218,62 @@ struct InjectSetupSheet: View {
                 Text("文件里是设备私钥，只存在本机钥匙串，不会上传。")
                     .font(.system(size: 10))
                     .foregroundStyle(.white.opacity(0.32))
+
+                // 没文件的时候把「怎么弄到这个文件」讲清楚，
+                // 否则用户只看到一个导入按钮，根本不知道去哪找文件
+                if !injector.hasRecord {
+                    Divider()
+                        .overlay(Color.white.opacity(0.08))
+                        .padding(.vertical, 2)
+
+                    if PairingCoordinator.supportsOnDevicePairing {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("iOS 27 及以上：不用这个文件")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Theme.ok.opacity(0.9))
+                            Text("直接用上面「本机配对」拿六位码即可，配对成功后文件会自动生成，"
+                                 + "不需要电脑，也不需要手动导入。")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.white.opacity(0.42))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("这个文件怎么来（iOS 26 及以下）")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.75))
+                            Text("必须用一台电脑生成，手机上没有别的办法。步骤：")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.white.opacity(0.42))
+                            Text("1. 电脑装 libimobiledevice（macOS: brew install libimobiledevice；"
+                                 + "Windows: 下载 libimobiledevice 发行包）")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.white.opacity(0.42))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text("2. iPhone 用数据线连上电脑，手机上点「信任此电脑」")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.white.opacity(0.42))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text("3. 电脑终端执行：idevice_pair --udid <你的设备UDID> --name GNSSLink")
+                                .font(.system(size: 9, design: .monospaced))
+                                .foregroundStyle(Theme.accent.opacity(0.85))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text("4. 生成一个 .plist 配对文件，用 AirDrop 或微信传到手机")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.white.opacity(0.42))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text("5. 回到本页点「导入配对文件」，选中它")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.white.opacity(0.42))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text("设备 UDID 在「设置 → 通用 → 关于本机」里长按可复制。")
+                                .font(.system(size: 9))
+                                .foregroundStyle(.white.opacity(0.28))
+                                .padding(.top, 1)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
             }
             .padding(18)
         }
@@ -241,35 +297,23 @@ struct InjectSetupSheet: View {
                             .foregroundStyle(pairingStatusColor)
                     }
 
-                    Text("iOS 27 及以上不需要电脑。点下面的按钮，App 会广播一个配对服务，"
-                         + "系统发现后给出一组六位码，你到「设置 → 隐私与安全性 → 开发者模式」里输入即可。")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.5))
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    // 六位码要用大字号展示，方便抄到设置里
-                    if case .showingPIN(let pin) = pairing.phase {
-                        VStack(spacing: 6) {
-                            Text(pin)
-                                .font(.system(size: 34, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(Theme.accent)
-                                .tracking(6)
-                            Text("去 设置 → 隐私与安全性 → 开发者模式 输入这组码")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.white.opacity(0.45))
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(Theme.accent.opacity(0.1),
-                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    // 没开始之前只讲清流程，不堆无关文字
+                    if case .idle = pairing.phase {
+                        pairingIntro
                     }
 
-                    // 进度提示：已经出码时不再显示，避免和六位码抢注意力
-                    if !pairing.progressText.isEmpty, !showingPINNow {
-                        Text(pairing.progressText)
-                            .font(.system(size: 10))
-                            .foregroundStyle(.white.opacity(0.4))
+                    // 六位码：拿到之前给「去哪等」，拿到之后给「去哪填」
+                    switch pairing.phase {
+                    case .preparing, .waitingForSettings:
+                        pairingWaitingHint
+                    case .showingPIN(let pin):
+                        pairingPINBlock(pin)
+                    case .success(let device):
+                        pairingSuccessBlock(device)
+                    case .failed(let reason):
+                        pairingFailureBlock(reason)
+                    default:
+                        EmptyView()
                     }
 
                     Button {
@@ -281,7 +325,7 @@ struct InjectSetupSheet: View {
                                     .controlSize(.small)
                                     .tint(.white)
                             }
-                            Text(isPairingBusy ? "取消配对" : "开始本机配对")
+                            Text(isPairingBusy ? "取消配对" : (pairingFinished ? "重新配对" : "开始本机配对"))
                                 .font(.system(size: 13, weight: .medium))
                         }
                         .foregroundStyle(.white.opacity(0.92))
@@ -291,12 +335,145 @@ struct InjectSetupSheet: View {
                     .buttonStyle(.plain)
                     .glassEffectContainerCompat(cornerRadius: 21)
 
-                    Text("配对期间需要连 Wi-Fi，并保持开发者模式开启。")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.white.opacity(0.32))
+                    if !pairingFinished {
+                        Text("配对全程需要开着 Wi-Fi、开发者模式保持开启。中途不要切到设置以外的页面。")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.32))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .padding(18)
             }
+        }
+    }
+
+    /// 开始前的流程说明：把「几步、去哪、填什么」一次说透
+    private var pairingIntro: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            pairingStep(1, "点下方「开始本机配对」",
+                        "App 会广播一个配对服务，等系统来连。")
+            pairingStep(2, "看这一页出现的六位码",
+                        "码出来后本卡片会放大显示，不用去别处找。")
+            pairingStep(3, "打开 设置 → 隐私与安全性 → 开发者模式",
+                        "页面里会出现「配对开发设备」的输入框。")
+            pairingStep(4, "把六位码填进去，点配对",
+                        "回来后这里会变成「已完成」，配对文件自动存好。")
+        }
+    }
+
+    private func pairingStep(_ index: Int, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text("\(index)")
+                .font(.system(size: 9, weight: .bold, design: .rounded))
+                .foregroundStyle(Theme.accent)
+                .frame(width: 14, height: 14)
+                .background(Theme.accent.opacity(0.16), in: Circle())
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.8))
+                Text(detail)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.4))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// 等待阶段：明确告诉用户「现在该去设置里等着」
+    private var pairingWaitingHint: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(Theme.accent)
+                Text("正在等系统来取配对码…")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.accent)
+            }
+            Text("这一步是正常的，通常几秒到十几秒。如果超过 1 分钟没有出现六位码，"
+                 + "请检查：① 开发者模式是否已开启并重启过；② Wi-Fi 是否连着；"
+                 + "③ 是否点过「允许」本地网络权限。")
+                .font(.system(size: 10))
+                .foregroundStyle(.white.opacity(0.42))
+                .fixedSize(horizontal: false, vertical: true)
+
+            if !pairing.progressText.isEmpty {
+                Text("当前进度：\(pairing.progressText)")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.32))
+            }
+
+            // 超时排查提示
+            if !pairing.hint.isEmpty {
+                Text(pairing.hint)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.warn)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func pairingPINBlock(_ pin: String) -> some View {
+        VStack(spacing: 8) {
+            Text(pin)
+                .font(.system(size: 34, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Theme.accent)
+                .tracking(6)
+            Text("现在去填：设置 → 隐私与安全性 → 开发者模式 → 配对开发设备")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.white.opacity(0.6))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("输入这 6 位数字后点「配对」。本页不用关，回来就会自动变「已完成」。")
+                .font(.system(size: 9))
+                .foregroundStyle(.white.opacity(0.35))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .padding(.horizontal, 8)
+        .background(Theme.accent.opacity(0.1),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func pairingSuccessBlock(_ device: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark.seal.fill")
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.ok)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("配对完成 · \(device)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.ok)
+                Text("配对文件已自动保存，不用再手动导入。下一步去上面开「本机通道」。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.42))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func pairingFailureBlock(_ reason: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.bad)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(reason)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.bad)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("常见原因：开发者模式没开、Wi-Fi 断了、或本地网络权限被拒。改好后点「重新配对」。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.4))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
         }
     }
 
@@ -307,8 +484,8 @@ struct InjectSetupSheet: View {
         }
     }
 
-    private var showingPINNow: Bool {
-        if case .showingPIN = pairing.phase { return true }
+    private var pairingFinished: Bool {
+        if case .success = pairing.phase { return true }
         return false
     }
 

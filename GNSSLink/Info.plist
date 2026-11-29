@@ -34,6 +34,14 @@
 	<string>使用蓝牙把定位数据发送给附近的车机，不需要连同一个 Wi-Fi。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>需要访问本地网络，才能把定位数据发送给同一 Wi-Fi 下的接收端。</string>
+	<!-- iOS 14 起，广播/浏览 Bonjour 服务必须在这里显式声明服务类型，
+	     否则 NetService.publish() 会直接失败，表现为「一直等待系统」。
+	     配对用 _remotepairing-pairable-host，设备隧道发现用 _remotepairing._tcp。 -->
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_remotepairing-pairable-host._tcp</string>
+		<string>_remotepairing._tcp</string>
+	</array>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UIBackgroundModes</key>
