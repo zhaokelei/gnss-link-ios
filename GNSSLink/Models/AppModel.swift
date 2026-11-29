@@ -125,8 +125,8 @@ final class AppModel: ObservableObject {
             role = .sender
         }
         if let forcedRole = environment["GNSSLINK_ROLE"],
-           let parsed = AppRole(rawValue: forcedRole) {
-            role = forcedRole
+           let parsedRole = AppRole(rawValue: forcedRole) {
+            role = parsedRole
         }
 
         if let audioFlag = defaults.object(forKey: Key.keepAudio) as? Bool {

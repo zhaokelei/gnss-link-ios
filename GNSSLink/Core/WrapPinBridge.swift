@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import WrapPinPairingFFI
 
 /// WrapPinPairingFFI 的 Swift 封装。

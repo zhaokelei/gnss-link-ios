@@ -331,6 +331,10 @@ final class LinkReceiver: NSObject, ObservableObject {
         }
     }
 
+    private func log(_ text: String) {
+        onLog?(text)
+    }
+
     private func markPeerAlive(_ peer: String) {
         lastPeerAt = Date().timeIntervalSince1970
         if !peerConnected || peerName != peer {
