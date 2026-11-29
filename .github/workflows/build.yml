@@ -280,6 +280,23 @@ jobs:
           sleep 6
           xcrun simctl io "$UDID" screenshot "screenshot-3-蓝牙.png"
 
+          # 第四张：接收端角色（含内置隧道入口）
+          xcrun simctl terminate "$UDID" "$BUNDLE" || true
+          SIMCTL_CHILD_GNSSLINK_ROLE=receiver \
+          SIMCTL_CHILD_GNSSLINK_BYPASS_LICENSE=1 \
+            xcrun simctl launch "$UDID" "$BUNDLE" > /dev/null || true
+          sleep 7
+          xcrun simctl io "$UDID" screenshot "screenshot-4-接收端.png"
+
+          # 第五张：接收端 + 蓝牙链路
+          xcrun simctl terminate "$UDID" "$BUNDLE" || true
+          SIMCTL_CHILD_GNSSLINK_ROLE=receiver \
+          SIMCTL_CHILD_GNSSLINK_MODE=ble \
+          SIMCTL_CHILD_GNSSLINK_BYPASS_LICENSE=1 \
+            xcrun simctl launch "$UDID" "$BUNDLE" > /dev/null || true
+          sleep 7
+          xcrun simctl io "$UDID" screenshot "screenshot-5-接收端蓝牙.png"
+
           ls -lh screenshot-*.png
 
       - name: 上传截图
