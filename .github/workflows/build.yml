@@ -223,6 +223,14 @@ jobs:
           sleep 8
           xcrun simctl io "$UDID" screenshot "screenshot-2-运行中.png"
 
+          # 第三张：蓝牙链路界面（模拟器没有真实蓝牙，只看布局与开关）
+          xcrun simctl terminate "$UDID" "$BUNDLE" || true
+          SIMCTL_CHILD_GNSSLINK_MODE=ble \
+          SIMCTL_CHILD_GNSSLINK_BYPASS_LICENSE=1 \
+            xcrun simctl launch "$UDID" "$BUNDLE" > /dev/null || true
+          sleep 6
+          xcrun simctl io "$UDID" screenshot "screenshot-3-蓝牙.png"
+
           ls -lh screenshot-*.png
 
       - name: 上传截图

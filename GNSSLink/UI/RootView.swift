@@ -7,6 +7,7 @@ struct RootView: View {
     @StateObject private var scanner = ReceiverScanner()
     @State private var logsExpanded = false
     @State private var showScan = false
+    @State private var showBle = false
     @Namespace private var glassNamespace
 
     var body: some View {
@@ -55,6 +56,12 @@ struct RootView: View {
             .presentationDetents([.medium, .large])
             .presentationBackground(.thinMaterial)
             .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showBle) {
+            BleSheet(ble: model.ble)
+                .presentationDetents([.medium, .large])
+                .presentationBackground(.thinMaterial)
+                .presentationDragIndicator(.visible)
         }
     }
 
@@ -142,16 +149,31 @@ struct RootView: View {
     // MARK: - 指标网格
 
     private var metricsGrid: some View {
-        glassGroup(spacing: 10) {
-            LazyVGrid(
-                columns: [GridItem(.flexible(), spacing: 10),
-                          GridItem(.flexible(), spacing: 10)],
-                spacing: 10
-            ) {
-                metric("发送帧数", "\(model.txCount)", "帧", Theme.accent)
-                metric("往返延迟", model.rttMs >= 0 ? "\(model.rttMs)" : "--", "ms", Theme.ok)
-                metric("源点年龄", model.fixAgeMs >= 0 ? "\(model.fixAgeMs)" : "--", "ms", Theme.warn)
-                metric("刷新率", "\(model.rateHz)", "Hz", Theme.accent)
+        VStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: model.mode.symbol)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.accent.opacity(0.8))
+                Text(model.targetText)
+                    .font(.system(size: 11, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.4))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+            }
+            .padding(.horizontal, 4)
+
+            glassGroup(spacing: 10) {
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 10),
+                              GridItem(.flexible(), spacing: 10)],
+                    spacing: 10
+                ) {
+                    metric("发送帧数", "\(model.txCount)", "帧", Theme.accent)
+                    metric("往返延迟", model.rttMs >= 0 ? "\(model.rttMs)" : "--", "ms", Theme.ok)
+                    metric("源点年龄", model.fixAgeMs >= 0 ? "\(model.fixAgeMs)" : "--", "ms", Theme.warn)
+                    metric("刷新率", "\(model.rateHz)", "Hz", Theme.accent)
+                }
             }
         }
     }
@@ -196,47 +218,79 @@ struct RootView: View {
     private var configCard: some View {
         GlassCard {
             VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Text("接收端 IP")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.white.opacity(0.7))
-                    Spacer(minLength: 6)
-                    TextField("192.168.1.8", text: $model.host)
-                        .keyboardType(.numbersAndPunctuation)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .multilineTextAlignment(.trailing)
-                        .font(.system(size: 16, design: .rounded))
-                        .monospacedDigit()
+                linkModePicker
+                    .padding(.vertical, 10)
+                separator
+
+                if model.mode == .wifi {
+                    HStack(spacing: 10) {
+                        Text("接收端 IP")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.white.opacity(0.7))
+                        Spacer(minLength: 6)
+                        TextField("192.168.1.8", text: $model.host)
+                            .keyboardType(.numbersAndPunctuation)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .multilineTextAlignment(.trailing)
+                            .font(.system(size: 16, design: .rounded))
+                            .monospacedDigit()
+                            .disabled(model.running)
+                            .opacity(model.running ? 0.45 : 1)
+                            .frame(maxWidth: 130)
+                        Button {
+                            showScan = true
+                        } label: {
+                            Image(systemName: "dot.radiowaves.left.and.right")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Theme.accent)
+                                .frame(width: 30, height: 30)
+                                .background(Color.white.opacity(0.09), in: Circle())
+                        }
+                        .buttonStyle(.plain)
                         .disabled(model.running)
-                        .opacity(model.running ? 0.45 : 1)
-                        .frame(maxWidth: 130)
+                        .opacity(model.running ? 0.4 : 1)
+                    }
+                    .frame(height: 46)
+                    separator
+                    configRow("接收端口") {
+                        IntField(placeholder: "7007", value: $model.port)
+                            .disabled(model.running)
+                            .opacity(model.running ? 0.45 : 1)
+                    }
+                    separator
+                    configRow("本机端口") {
+                        IntField(placeholder: "7008", value: $model.localPort)
+                            .disabled(model.running)
+                            .opacity(model.running ? 0.45 : 1)
+                    }
+                } else {
                     Button {
-                        showScan = true
+                        showBle = true
                     } label: {
-                        Image(systemName: "dot.radiowaves.left.and.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Theme.accent)
-                            .frame(width: 30, height: 30)
-                            .background(Color.white.opacity(0.09), in: Circle())
+                        HStack(spacing: 10) {
+                            Text("蓝牙接收端")
+                                .font(.system(size: 14))
+                                .foregroundStyle(.white.opacity(0.7))
+                            Spacer(minLength: 6)
+                            Text(model.targetText)
+                                .font(.system(size: 13))
+                                .foregroundStyle(model.ble.connected
+                                                 ? Theme.ok : .white.opacity(0.45))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.3))
+                        }
+                        .frame(height: 46)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(model.running)
-                    .opacity(model.running ? 0.4 : 1)
+                    .opacity(model.running ? 0.55 : 1)
                 }
-                .frame(height: 46)
-                separator
-                configRow("接收端口") {
-                    IntField(placeholder: "7007", value: $model.port)
-                        .disabled(model.running)
-                        .opacity(model.running ? 0.45 : 1)
-                }
-                separator
-                configRow("本机端口") {
-                    IntField(placeholder: "7008", value: $model.localPort)
-                        .disabled(model.running)
-                        .opacity(model.running ? 0.45 : 1)
-                }
+
                 separator
                 configRow("房间码") {
                     TextField("8888", text: $model.sid)
@@ -250,6 +304,39 @@ struct RootView: View {
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 6)
+        }
+    }
+
+    /// 链路切换：两个等宽胶囊，选中项填充强调色
+    private var linkModePicker: some View {
+        HStack(spacing: 6) {
+            ForEach(LinkMode.allCases) { item in
+                let selected = model.mode == item
+                Button {
+                    guard !model.running else { return }
+                    withAnimation(.smooth(duration: 0.22)) {
+                        model.mode = item
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: item.symbol)
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(item.title)
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .foregroundStyle(selected ? .white : .white.opacity(0.55))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 34)
+                    .background(
+                        Capsule().fill(selected
+                                       ? Theme.accent.opacity(0.85)
+                                       : Color.white.opacity(0.06))
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(model.running)
+                .opacity(model.running && !selected ? 0.4 : 1)
+            }
         }
     }
 

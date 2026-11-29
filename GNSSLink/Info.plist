@@ -28,6 +28,10 @@
 	<string>用于把本机的 GPS 定位实时共享给同一网络下的车机或接收设备。</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>锁屏或切换 App 后仍需持续共享定位，否则导航会中断。定位只在本机与接收设备之间传输，不上传服务器。</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>使用蓝牙把定位数据发送给附近的车机，不需要连同一个 Wi-Fi。</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>使用蓝牙把定位数据发送给附近的车机，不需要连同一个 Wi-Fi。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>需要访问本地网络，才能把定位数据发送给同一 Wi-Fi 下的接收端。</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
@@ -36,6 +40,7 @@
 	<array>
 		<string>location</string>
 		<string>audio</string>
+		<string>bluetooth-central</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
