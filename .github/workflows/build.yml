@@ -208,14 +208,15 @@ jobs:
           xcrun simctl privacy "$UDID" grant location-always "$BUNDLE" || true
           xcrun simctl location "$UDID" set 39.908692,116.397477 || true
 
-          # 第一张：刚打开的样子
+          # 第一张：激活门禁页
           xcrun simctl launch "$UDID" "$BUNDLE" > /dev/null || true
           sleep 6
-          xcrun simctl io "$UDID" screenshot "screenshot-1-首页.png"
+          xcrun simctl io "$UDID" screenshot "screenshot-1-激活页.png"
 
-          # 第二张：带 -autostart 直接进入运行态
+          # 第二张：跳过激活校验并直接进入运行态（仅 DEBUG 构建支持）
           xcrun simctl terminate "$UDID" "$BUNDLE" || true
           SIMCTL_CHILD_GNSSLINK_HOST=192.168.1.8 \
+          SIMCTL_CHILD_GNSSLINK_BYPASS_LICENSE=1 \
             xcrun simctl launch "$UDID" "$BUNDLE" -autostart > /dev/null || true
           sleep 8
           xcrun simctl io "$UDID" screenshot "screenshot-2-运行中.png"

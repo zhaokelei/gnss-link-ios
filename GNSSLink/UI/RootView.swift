@@ -4,7 +4,9 @@ import UIKit
 struct RootView: View {
 
     @ObservedObject var model: AppModel
+    @StateObject private var scanner = ReceiverScanner()
     @State private var logsExpanded = false
+    @State private var showScan = false
     @Namespace private var glassNamespace
 
     var body: some View {
@@ -19,6 +21,8 @@ struct RootView: View {
                     configCard
                     keepAliveCard
                     logCard
+                    AuthorFooter()
+                        .padding(.top, 2)
                     Color.clear.frame(height: 124)
                 }
                 .padding(.horizontal, 18)
@@ -33,12 +37,21 @@ struct RootView: View {
         .tint(Theme.accent)
         .preferredColorScheme(.dark)
         .onAppear {
+            scanner.onLog = { [weak model] text in model?.note(text) }
             #if DEBUG
             // 仅用于自动化截图：带 -autostart 启动参数时直接进入运行态
             if ProcessInfo.processInfo.arguments.contains("-autostart"), !model.running {
                 model.start()
             }
             #endif
+        }
+        .sheet(isPresented: $showScan) {
+            ScanSheet(scanner: scanner, port: model.port, sid: model.sid) { ip in
+                model.host = ip
+            }
+            .presentationDetents([.medium, .large])
+            .presentationBackground(.thinMaterial)
+            .presentationDragIndicator(.visible)
         }
     }
 
@@ -180,7 +193,11 @@ struct RootView: View {
     private var configCard: some View {
         GlassCard {
             VStack(spacing: 0) {
-                configRow("接收端 IP") {
+                HStack(spacing: 10) {
+                    Text("接收端 IP")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.7))
+                    Spacer(minLength: 6)
                     TextField("192.168.1.8", text: $model.host)
                         .keyboardType(.numbersAndPunctuation)
                         .textInputAutocapitalization(.never)
@@ -190,7 +207,21 @@ struct RootView: View {
                         .monospacedDigit()
                         .disabled(model.running)
                         .opacity(model.running ? 0.45 : 1)
+                        .frame(maxWidth: 130)
+                    Button {
+                        showScan = true
+                    } label: {
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Theme.accent)
+                            .frame(width: 30, height: 30)
+                            .background(Color.white.opacity(0.09), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.running)
+                    .opacity(model.running ? 0.4 : 1)
                 }
+                .frame(height: 46)
                 separator
                 configRow("接收端口") {
                     IntField(placeholder: "7007", value: $model.port)

@@ -1,4 +1,11 @@
 import SwiftUI
+import UIKit
+
+/// 外部链接集中管理
+enum AppLinks {
+    static let author = URL(string: "https://www.iqiq.cn")!
+    static let douyinGroup = URL(string: "https://v.douyin.com/group/252020687002")!
+}
 
 /// 视觉基调：深色底 + 单一强调色，与 Android 端的 Lens 风格保持一致。
 enum Theme {
@@ -150,5 +157,81 @@ struct IntField: View {
             .multilineTextAlignment(.trailing)
             .font(.system(size: 16, design: .rounded))
             .monospacedDigit()
+    }
+}
+
+/// 作者署名：可点击跳转主页
+struct AuthorFooter: View {
+
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text("作者")
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.32))
+
+            Button {
+                openURL(AppLinks.author)
+            } label: {
+                Text("xiaolei")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.accent.opacity(0.92))
+            }
+            .buttonStyle(.plain)
+
+            Text("·")
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.22))
+
+            Button {
+                openURL(AppLinks.author)
+            } label: {
+                Text("iqiq.cn")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.42))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+/// 抖音群入口：激活码失效时引导用户去群里取最新的
+struct DouyinGroupButton: View {
+
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Button {
+            openURL(AppLinks.douyinGroup)
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "person.2.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("加入抖音群获取最新激活码")
+                    .font(.system(size: 13, weight: .medium))
+            }
+            .foregroundStyle(.white.opacity(0.92))
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
+        .glassEffectContainerCompat(cornerRadius: 18)
+    }
+}
+
+extension View {
+    /// 一块圆角玻璃底，低版本退回毛玻璃
+    @ViewBuilder
+    func glassEffectContainerCompat(cornerRadius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular.tint(Theme.accent.opacity(0.35)).interactive(), in: shape)
+        } else {
+            self
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+        }
     }
 }
