@@ -80,6 +80,13 @@ final class AppModel: ObservableObject {
     private var lastRateCount = 0
     private var bag = Set<AnyCancellable>()
 
+    /// 最近一帧定位，用于「没有新回调时按固定节奏重发」。
+    /// CoreLocation 是事件驱动的：坐标不变就不回调，车停着时可能几十秒没有新帧，
+    /// 接收端会判定链路断了。靠这个缓存把最后一帧按 1Hz 续发出去。
+    private var lastFrame: LocationFrame?
+    private var lastFrameAt: Date?
+    private var heartbeatTimer: Timer?
+
     private enum Key {
         static let host = "gnsslink.host"
         static let port = "gnsslink.port"
@@ -217,6 +224,11 @@ final class AppModel: ObservableObject {
         injector.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &bag)
+
+        // 隧道状态（连接中 / 已连接 / 失败）也要显示出来
+        injector.tunnel.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &bag)
     }
 
     // MARK: - 控制
@@ -269,6 +281,8 @@ final class AppModel: ObservableObject {
                 return
             }
             engine.start()
+            // 定位是事件驱动的，靠心跳把最后一帧按 1Hz 续发，避免接收端判静默
+            startHeartbeat()
             if keepAudioOn { audio.start() }
             appendLog("开始共享定位 · \(mode.title)")
         } else {
@@ -330,6 +344,7 @@ final class AppModel: ObservableObject {
         if role == .sender {
             // 先停定位，避免停止过程中还有新帧进入发送队列
             engine.stop()
+            stopHeartbeat()
             closeLink()
             audio.stop()
         } else {
@@ -384,6 +399,15 @@ final class AppModel: ObservableObject {
         lastBaseAgeMs = frame.srcAgeMs
         fixAgeMs = frame.srcAgeMs
 
+        // 缓存下来，供心跳定时器在没有新回调时续发
+        lastFrame = frame
+        lastFrameAt = Date()
+
+        transmit(frame)
+    }
+
+    /// 把一帧发出去。链路选择在这里统一处理，心跳与实时帧共用。
+    private func transmit(_ frame: LocationFrame) {
         let sent: Bool
         switch mode {
         case .wifi:
@@ -395,6 +419,38 @@ final class AppModel: ObservableObject {
             txCount += 1
         }
     }
+
+    /// 固定 1Hz 的发送节奏。
+    ///
+    /// CoreLocation 只在坐标变化时回调，车停着、进隧道、信号弱时可能长时间没有新帧，
+    /// 接收端就会判定链路静默。这里补两件事：
+    ///  1. 距上次发送超过 1 秒，就用最后一帧续发，保证接收端始终有新帧；
+    ///  2. 续发时把 `srcAgeMs` 按流逝时间推老，让接收端知道这是旧位置。
+    private func startHeartbeat() {
+        heartbeatTimer?.invalidate()
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.heartbeatTick()
+        }
+        // .common 模式：滚动界面时也不停
+        RunLoop.main.add(timer, forMode: .common)
+        heartbeatTimer = timer
+    }
+
+    private func heartbeatTick() {
+        guard running, role == .sender, let frame = lastFrame else { return }
+        let elapsed = Date().timeIntervalSince(lastFrameAt ?? Date())
+        // 刚收到新帧就发过了，不重复
+        guard elapsed >= 0.95 else { return }
+        transmit(frame.aged(by: Int64(elapsed * 1000)))
+    }
+
+    private func stopHeartbeat() {
+        heartbeatTimer?.invalidate()
+        heartbeatTimer = nil
+        lastFrame = nil
+        lastFrameAt = nil
+    }
+
     // MARK: - 每秒刷新派生指标
 
     private func startRefreshTimer() {

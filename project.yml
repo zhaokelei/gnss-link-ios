@@ -8,8 +8,8 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "1.3.0"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "1.4.0"
+    CURRENT_PROJECT_VERSION: "5"
     SWIFT_VERSION: "5.0"
 
 targets:
@@ -26,6 +26,10 @@ targets:
       # 提供远程配对与 com.apple.dt.simulatelocation 客户端。
       - framework: Frameworks/WrapPinPairingFFI.xcframework
         embed: false
+      # 内置设备隧道扩展。必须嵌入，系统按 Bundle ID 找它。
+      - target: GNSSLinkTunnel
+        embed: true
+        codeSign: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cn.iqiq.gnsslink
@@ -37,14 +41,37 @@ targets:
         ENABLE_USER_SCRIPT_SANDBOXING: "NO"
         # 静态库依赖 libresolv 做 mDNS 解析，libc++ 供 Rust 运行时使用
         OTHER_LDFLAGS: "$(inherited) -ObjC"
-        # Rust 静态库没有签名，跳过它的签名检查
         CODE_SIGNING_ALLOWED: "YES"
+        # 主 App 也要声明隧道权限，否则无法创建 VPN 配置
+        CODE_SIGN_ENTITLEMENTS: GNSSLink/GNSSLink.entitlements
+
+  GNSSLinkTunnel:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: GNSSLinkTunnel
+        excludes:
+          - "Info.plist"
+          - "*.entitlements"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.iqiq.gnsslink.tunnel
+        PRODUCT_NAME: GNSSLinkTunnel
+        INFOPLIST_FILE: GNSSLinkTunnel/Info.plist
+        CODE_SIGN_ENTITLEMENTS: GNSSLinkTunnel/GNSSLinkTunnel.entitlements
+        SKIP_INSTALL: "YES"
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        # 扩展只处理 IP 包，不需要 App 图标
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
 
 schemes:
   GNSSLink:
     build:
       targets:
         GNSSLink: all
+        GNSSLinkTunnel: all
     run:
       config: Release
     archive:

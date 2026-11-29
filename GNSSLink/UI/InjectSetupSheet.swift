@@ -5,11 +5,13 @@ import UniformTypeIdentifiers
 ///
 /// 这里把三个前置条件一次讲清楚，避免用户在失败后到处猜：
 ///   1. 开发者模式
-///   2. 回环隧道（LocalDevVPN 等）
+///   2. 本机通道（App 内置隧道）
 ///   3. RPPairing 配对文件
 struct InjectSetupSheet: View {
 
     @ObservedObject var injector: LocationInjector
+    /// 隧道状态单独观察，否则它变了界面不刷新
+    @ObservedObject var tunnel: DeviceTunnel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
@@ -38,6 +40,10 @@ struct InjectSetupSheet: View {
             .scrollIndicators(.hidden)
         }
         .preferredColorScheme(.dark)
+        .task {
+            // 打开面板时同步一次隧道真实状态（可能用户在系统设置里动过）
+            await tunnel.refresh()
+        }
         .fileImporter(
             isPresented: $importing,
             allowedContentTypes: [.propertyList, .xml, .data],
@@ -90,9 +96,9 @@ struct InjectSetupSheet: View {
                 )
                 stepRow(
                     index: 2,
-                    title: "连接回环隧道",
-                    detail: "LocalDevVPN 等工具，目标地址 10.7.0.1",
-                    done: nil
+                    title: "本机通道已连接",
+                    detail: "App 内置隧道，在本页下方开启",
+                    done: tunnel.isConnected
                 )
                 stepRow(
                     index: 3,
@@ -229,26 +235,96 @@ struct InjectSetupSheet: View {
                     in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    // MARK: - 隧道说明
+    // MARK: - 内置隧道
 
     private var tunnelCard: some View {
         GlassCard {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("关于回环隧道")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.55))
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("本机通道")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.9))
+                    Spacer()
+                    Text(tunnelStatusText)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(tunnelStatusColor)
+                }
 
-                Text("iOS 不允许 App 直连本机的系统服务。必须有一条虚拟网卡把连接「反射」回来，系统才会认可。这不是普通 VPN，不会改变你的公网 IP。")
+                Text("App 自带隧道，不需要装 LocalDevVPN 之类的外部工具。它只把发往 10.7.0.1 的连接反射回本机，让系统认可定位注入请求；不代理上网，公网 IP 不变。")
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.5))
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text("可用工具：LocalDevVPN（免费，需美区账号）、Stash、Surge、Loon、sing-box、Shadowrocket。只要能把 10.7.0.1 走回环就行。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.42))
+                if let error = tunnel.lastError {
+                    Text(error)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.warn)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Button {
+                    toggleTunnel()
+                } label: {
+                    HStack(spacing: 6) {
+                        if tunnel.isStarting {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        }
+                        Text(tunnelButtonText)
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(Color.white.opacity(0.08),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(tunnel.isStarting)
+
+                Text("注意：隧道依赖签名时的 Packet Tunnel 权限。如果这个按钮一直报错，说明当前签名没有该权限，需要重新用带权限的证书签名。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.32))
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(18)
+        }
+    }
+
+    private var tunnelStatusText: String {
+        if tunnel.isStarting { return "连接中" }
+        switch tunnel.status {
+        case .connected: return "已连接"
+        case .connecting: return "连接中"
+        case .disconnecting: return "断开中"
+        case .invalid: return "未配置"
+        default: return "未连接"
+        }
+    }
+
+    private var tunnelStatusColor: Color {
+        if tunnel.isStarting { return Theme.warn }
+        switch tunnel.status {
+        case .connected: return Theme.ok
+        case .invalid: return .white.opacity(0.4)
+        default: return Theme.warn
+        }
+    }
+
+    private var tunnelButtonText: String {
+        tunnel.isConnected ? "断开隧道" : "启动隧道"
+    }
+
+    private func toggleTunnel() {
+        Task {
+            if tunnel.isConnected {
+                tunnel.stop()
+            } else {
+                let ok = await tunnel.start()
+                if !ok, let error = tunnel.lastError {
+                    show(error, error: true)
+                }
+            }
         }
     }
 

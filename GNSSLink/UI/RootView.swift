@@ -70,7 +70,7 @@ struct RootView: View {
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showInject) {
-            InjectSetupSheet(injector: model.injector)
+            InjectSetupSheet(injector: model.injector, tunnel: model.injector.tunnel)
                 .presentationDetents([.large])
                 .presentationBackground(.thinMaterial)
                 .presentationDragIndicator(.visible)

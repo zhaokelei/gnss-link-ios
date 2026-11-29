@@ -63,6 +63,27 @@ struct LocationFrame {
         srcAgeMs = min(max(Int64(age), 0), 60_000)
     }
 
+    /// 没有新定位回调时，用最后一帧的坐标续发。
+    ///
+    /// 坐标原样保留，只把 `srcAgeMs` 按流逝时间推老：接收端据此能看出
+    /// 「这是一个旧位置还在等新定位」，而不是误以为刚采到了新点。
+    /// 保留原 `timeMs`，因为那才是这组坐标的真实采集时刻。
+    func aged(by elapsedMs: Int64) -> LocationFrame {
+        LocationFrame(
+            lat: lat,
+            lon: lon,
+            altitude: altitude,
+            accuracy: accuracy,
+            speed: speed,
+            bearing: bearing,
+            verticalAccuracy: verticalAccuracy,
+            speedAccuracy: speedAccuracy,
+            bearingAccuracy: bearingAccuracy,
+            timeMs: timeMs,
+            srcAgeMs: min(srcAgeMs + max(elapsedMs, 0), 60_000)
+        )
+    }
+
     /// 编码成与 Android 端 `LocationFrame.toJson` 字段一一对应的 JSON
     func jsonData(sid: String, seq: Int64) -> Data? {
         let object: [String: Any] = [
