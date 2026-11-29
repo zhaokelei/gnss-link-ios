@@ -217,6 +217,7 @@ struct DouyinGroupButton: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
         .glassEffectContainerCompat(cornerRadius: 18)
     }
 }

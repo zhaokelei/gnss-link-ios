@@ -10,26 +10,29 @@ struct RootView: View {
     @Namespace private var glassNamespace
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        ZStack {
             BackgroundGlow()
 
             ScrollView {
                 VStack(spacing: 14) {
                     header
+                    AuthorFooter()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, -8)
+                        .padding(.bottom, 2)
                     coordinateCard
                     metricsGrid
                     configCard
                     keepAliveCard
                     logCard
-                    AuthorFooter()
-                        .padding(.top, 2)
-                    Color.clear.frame(height: 124)
+                    Color.clear.frame(height: 4)
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 6)
             }
             .scrollIndicators(.hidden)
-
+        }
+        .safeAreaInset(edge: .bottom) {
             actionButton
                 .padding(.horizontal, 18)
                 .padding(.bottom, 10)
