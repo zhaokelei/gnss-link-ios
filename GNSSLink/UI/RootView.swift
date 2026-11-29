@@ -41,18 +41,42 @@ struct RootView: View {
             .scrollIndicators(.hidden)
         }
         .safeAreaInset(edge: .bottom) {
-            actionButton
-                .padding(.horizontal, 18)
-                .padding(.bottom, 10)
-                .background(
-                    // 按钮下方加一层渐变，避免滚动内容透上来干扰可读性
-                    LinearGradient(
-                        colors: [Color.black.opacity(0), Color.black.opacity(0.55)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .ignoresSafeArea()
+            VStack(spacing: 8) {
+                // 接收端还没导入配对文件时，把提示放在按钮上方，
+                // 避免被按钮和它的渐变底衬压住
+                if model.role == .receiver, !model.injector.hasRecord {
+                    Button {
+                        showInject = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 10))
+                            Text("需要先导入配对文件才能注入系统定位")
+                                .font(.system(size: 11))
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .foregroundStyle(Theme.warn)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Theme.warn.opacity(0.12),
+                                    in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                actionButton
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 10)
+            .background(
+                LinearGradient(
+                    colors: [Color.black.opacity(0), Color.black.opacity(0.6)],
+                    startPoint: .top,
+                    endPoint: .bottom
                 )
+                .ignoresSafeArea()
+            )
         }
         .tint(Theme.accent)
         .preferredColorScheme(.dark)
@@ -185,11 +209,7 @@ struct RootView: View {
                 }
                 .buttonStyle(.plain)
 
-                if !model.injector.hasRecord {
-                    Text("需要先导入配对文件才能注入系统定位")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.warn.opacity(0.85))
-                } else if model.injector.injectedCount > 0 {
+                if model.injector.hasRecord, model.injector.injectedCount > 0 {
                     HStack(spacing: 18) {
                         inlineStat("已注入", "\(model.injector.injectedCount)")
                         inlineStat("纬度", String(format: "%.6f", model.injector.lastLatitude))
